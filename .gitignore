@@ -1,0 +1,7 @@
+openrc*
+!openrc*.example
+*.tfvars
+!*.tfvars.example
+*.tfstate*
+.terraform/
+backend.hcl
