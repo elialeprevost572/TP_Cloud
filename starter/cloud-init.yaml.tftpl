@@ -1,0 +1,33 @@
+#cloud-config
+package_update: true
+packages:
+  - nginx
+write_files:
+  - path: /usr/local/bin/setup-data-volume.sh
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      # Attend le volume Cinder (attaché après le démarrage), le formate s'il est vierge,
+      # le monte sur /data puis génère la page servie par nginx.
+      ROOT_DISK=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)")
+      DEV=""
+      for i in $(seq 1 60); do
+        DEV=$(lsblk -dpno NAME,TYPE | awk '$2=="disk"{print $1}' | grep -v "/dev/$ROOT_DISK" | head -n1)
+        [ -n "$DEV" ] && break
+        sleep 5
+      done
+      VOLUME="absent"
+      if [ -n "$DEV" ]; then
+        blkid "$DEV" >/dev/null 2>&1 || mkfs.ext4 -q "$DEV"
+        mkdir -p /data && mount "$DEV" /data && VOLUME="monté sur /data ($DEV)"
+        grep -q "$DEV" /etc/fstab || echo "$DEV /data ext4 defaults,nofail 0 2" >> /etc/fstab
+        date -Is >> /data/boots.log
+      fi
+      cat > /var/www/html/index.html <<HTML
+      <h1>${prefix} : $(hostname)</h1>
+      <p>IP privée : $(hostname -I)</p>
+      <p>Volume de données : $VOLUME</p>
+      HTML
+runcmd:
+  - /usr/local/bin/setup-data-volume.sh
+  - systemctl enable --now nginx

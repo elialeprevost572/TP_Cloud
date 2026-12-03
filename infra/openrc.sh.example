@@ -1,0 +1,16 @@
+# Copier en openrc.sh (ignoré par Git). Télécharger le vrai fichier depuis l'espace client :
+# Public Cloud > Settings > Users & Roles > (utilisateur) > Download OpenStack's RC file.
+export OS_AUTH_URL=https://auth.cloud.ovh.net/v3
+export OS_IDENTITY_API_VERSION=3
+export OS_USER_DOMAIN_NAME=Default
+export OS_PROJECT_DOMAIN_NAME=Default
+export OS_TENANT_ID="<id du projet>"
+export OS_TENANT_NAME="<nom openstack du projet>"
+export OS_USERNAME="user-xxxxxxxx"
+export OS_PASSWORD="<mot de passe>"   # ne jamais committer
+export OS_REGION_NAME="GRA11"
+
+# API OVHcloud : compte de service de l'équipe, identifiants fournis par l'enseignant
+export OVH_ENDPOINT=ovh-eu
+export OVH_CLIENT_ID="<…>"
+export OVH_CLIENT_SECRET="<…>"

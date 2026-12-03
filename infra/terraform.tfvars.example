@@ -1,0 +1,6 @@
+# Copier en terraform.tfvars (ignoré par Git) et adapter.
+ovh_project_id = "0123456789abcdef0123456789abcdef"
+prefix         = "grp1"
+region         = "GRA11"
+s3_region      = "GRA"
+# vlan_id      = 101 # facultatif : attribué automatiquement sinon

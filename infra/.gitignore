@@ -1,0 +1,11 @@
+# Secrets et état : ne jamais committer
+*.tfvars
+!*.tfvars.example
+openrc*
+!openrc.sh.example
+backend.hcl
+*.tfstate
+*.tfstate.*
+.terraform/
+tfplan
+.env

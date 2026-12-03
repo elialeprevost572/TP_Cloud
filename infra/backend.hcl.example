@@ -1,0 +1,18 @@
+# Copier en backend.hcl (ignoré par Git) : terraform init -backend-config=backend.hcl
+# Valeurs fournies par les outputs de bootstrap/ (terraform output).
+bucket = "<bucket affiché par le bootstrap>"
+key    = "tp-j1/terraform.tfstate"
+region = "gra" # région S3 de l'endpoint (minuscules), pas la région OpenStack GRA11
+
+endpoints = {
+  s3 = "https://s3.gra.io.cloud.ovh.net"
+}
+
+# Spécifique aux stockages S3 non AWS
+skip_credentials_validation = true
+skip_region_validation      = true
+skip_requesting_account_id  = true
+skip_s3_checksum            = true
+use_path_style              = true
+
+# Les clés S3 passent par l'environnement : AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
