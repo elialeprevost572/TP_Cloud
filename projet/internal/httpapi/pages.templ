@@ -1,0 +1,228 @@
+package httpapi
+
+import (
+	"fmt"
+	"strconv"
+	"registre/internal/database/queries"
+	"registre/internal/registry"
+)
+
+templ layout(title string) {
+	<!DOCTYPE html>
+	<html lang="fr">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ title } · Registre de lecture</title>
+			<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.13"></script>
+			<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js"></script>
+		</head>
+		<body class="min-h-screen bg-stone-100 text-stone-900">
+			<header class="border-b border-stone-200 bg-stone-50">
+				<div class="mx-auto max-w-6xl px-6 py-5">
+					<a href="/" class="font-serif text-xl font-bold text-emerald-950">Registre de lecture</a>
+				</div>
+			</header>
+			<main class="mx-auto max-w-6xl px-6 py-10 md:py-16">
+				{ children... }
+			</main>
+		</body>
+	</html>
+}
+
+templ Home(books []queries.Book) {
+	@layout("Bibliothèque") {
+		<div class="flex flex-wrap items-center justify-between gap-5">
+			<h1 class="font-serif text-5xl tracking-tight">Bibliothèque</h1>
+			<a href="/books/new" class="rounded-lg bg-emerald-900 px-4 py-2 font-semibold text-white">Ajouter un livre</a>
+		</div>
+		<div class="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+			if len(books) == 0 {
+				<p class="text-stone-600">Aucun livre importé.</p>
+			}
+			for _, book := range books {
+				<a href={ templ.URL(bookURL(book.ID)) } class="block rounded-xl border border-stone-200 bg-white p-5 hover:border-emerald-700">
+					<h2 class="font-serif text-2xl">{ book.Title }</h2>
+					if book.Author != "" {
+						<p class="mt-1 text-sm text-stone-600">{ book.Author }</p>
+					}
+				</a>
+			}
+		</div>
+	}
+}
+
+templ BookForm(title string, book queries.Book, action string, editing bool) {
+	@layout(title) {
+		<div class="mx-auto max-w-2xl">
+			<a href={ templ.URL(bookBack(book.ID)) } class="text-sm font-semibold text-emerald-900 underline underline-offset-4">Retour</a>
+			<h1 class="my-6 font-serif text-4xl">{ title }</h1>
+			<form method="post" action={ templ.URL(action) } class="space-y-5 rounded-xl border border-stone-200 bg-white p-6">
+				<div>
+					<label for="title" class="block text-sm font-semibold">Titre</label>
+					<input required id="title" name="title" value={ book.Title } class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"/>
+				</div>
+				<div>
+					<label for="author" class="block text-sm font-semibold">Auteur (facultatif)</label>
+					<input id="author" name="author" value={ book.Author } class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"/>
+				</div>
+				<div>
+					<label for="text" class="block text-sm font-semibold">Texte du livre</label>
+					<p id="chapter-help" class="mb-2 mt-1 text-sm text-stone-600">
+						if editing {
+							Laisse ce champ vide pour conserver le texte actuel. Pour le remplacer, colle le nouveau texte complet.
+						} else {
+							Place chaque titre de chapitre sur sa propre ligne, par exemple « Chapitre 1 — Le départ ».
+						}
+					</p>
+					<textarea required?={ !editing } id="text" name="text" rows="9" aria-describedby="chapter-help" class="w-full rounded-lg border border-stone-300 px-3 py-2"></textarea>
+				</div>
+				<button type="submit" class="rounded-lg bg-emerald-900 px-5 py-3 font-semibold text-white">Enregistrer le livre</button>
+			</form>
+		</div>
+	}
+}
+
+templ Book(index registry.BookIndex) {
+	@layout(index.Book.Title) {
+		<a href="/" class="text-sm font-semibold text-emerald-900 underline underline-offset-4">Retour à la bibliothèque</a>
+		<h1 class="mt-6 break-words font-serif text-5xl tracking-tight">{ index.Book.Title }</h1>
+		if index.Book.Author != "" {
+			<p class="mt-2 text-stone-600">{ index.Book.Author }</p>
+		}
+		<div class="my-7 flex flex-wrap items-center gap-4">
+			<a href={ templ.URL(readerURL(index.Book.ID)) } class="rounded-lg bg-emerald-900 px-4 py-2 font-semibold text-white">Lire le livre</a>
+			<a href={ templ.URL(charactersURL(index.Book.ID)) } class="rounded-lg border border-emerald-900 px-4 py-2 font-semibold text-emerald-900">Gérer les personnages</a>
+			<a href={ templ.URL(bookURL(index.Book.ID) + "/edit") } class="underline underline-offset-4">Modifier le livre</a>
+		</div>
+		<section class="max-w-2xl rounded-xl border border-stone-200 bg-white p-5">
+			<h2 class="font-serif text-2xl">Chapitres</h2>
+			<ul class="mt-3 space-y-2">
+				for _, chapter := range index.Chapters {
+					<li><a class="underline underline-offset-4" href={ templ.URL(readerURL(index.Book.ID) + "#" + chapterAnchor(chapter.Number)) }>{ chapter.Title }</a></li>
+				}
+			</ul>
+		</section>
+		<details class="mt-6 text-red-800">
+			<summary class="cursor-pointer">Supprimer le livre</summary>
+			<form class="mt-3" method="post" action={ templ.URL(bookURL(index.Book.ID) + "/delete") }>
+				<p class="mb-2 text-sm">Le livre, ses chapitres et ses personnages seront supprimés.</p>
+				<button class="rounded border border-red-800 px-3 py-1 font-semibold">Confirmer la suppression</button>
+			</form>
+		</details>
+	}
+}
+
+templ Characters(index registry.BookIndex, message string) {
+	@layout("Personnages · " + index.Book.Title) {
+		<a href={ templ.URL(bookURL(index.Book.ID)) } class="text-sm font-semibold text-emerald-900 underline underline-offset-4">Retour au livre</a>
+		<h1 class="mt-6 break-words font-serif text-5xl tracking-tight">{ index.Book.Title }</h1>
+		<div class="mt-9 grid items-start gap-8 md:grid-cols-[1fr_2fr]">
+			<aside class="rounded-xl border border-stone-200 bg-stone-50 p-5">
+				<h2 class="font-serif text-2xl">Chapitres</h2>
+				<ul class="mt-3 space-y-2 text-sm text-stone-700">
+					for _, chapter := range index.Chapters {
+						<li><a class="underline underline-offset-4" href={ templ.URL(readerURL(index.Book.ID) + "#" + chapterAnchor(chapter.Number)) }>{ chapter.Title }</a></li>
+					}
+				</ul>
+			</aside>
+			<section x-data="{query: '', chapter: ''}">
+				<div class="flex flex-wrap items-center justify-between gap-4">
+					<h2 class="font-serif text-3xl">Personnages</h2>
+					<a href={ templ.URL(readerURL(index.Book.ID)) } class="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800">Lire le livre</a>
+				</div>
+				if message != "" {
+					<p role="alert" class="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-red-900">{ message }</p>
+				}
+				<form method="post" action={ templ.URL(charactersURL(index.Book.ID) + "/new") } class="my-5 rounded-xl border border-stone-200 bg-white p-4">
+					<label for="name" class="block text-sm font-semibold">Nom du personnage</label>
+					<input id="name" name="name" required maxlength="120" placeholder="Irène" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"/>
+					<button type="submit" class="mt-3 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white">Ajouter le personnage</button>
+				</form>
+				if len(index.Characters) == 0 {
+					<p class="mt-5 text-stone-600">Aucun personnage renseigné.</p>
+				} else {
+					<div class="my-5 flex flex-wrap gap-3">
+						<label class="grow text-sm font-medium">Rechercher
+							<input type="search" x-model="query" placeholder="Nom du personnage" class="mt-1 block w-full rounded-lg border border-stone-300 bg-white px-3 py-2"/>
+						</label>
+						<label class="grow text-sm font-medium">Chapitre
+							<select x-model="chapter" class="mt-1 block w-full rounded-lg border border-stone-300 bg-white px-3 py-2">
+								<option value="">Tous les chapitres</option>
+								for _, item := range index.Chapters {
+									<option value={ strconv.FormatInt(item.Number, 10) }>{ item.Title }</option>
+								}
+							</select>
+						</label>
+					</div>
+					<div class="space-y-3">
+						for _, character := range index.Characters {
+							<details data-name={ character.Name } data-chapters={ chapterNumbers(character) } x-show="$el.dataset.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) && (!chapter || $el.dataset.chapters.split(',').includes(chapter))" class="rounded-xl border border-stone-200 bg-white p-4">
+								<summary class="cursor-pointer font-semibold">
+									{ character.Name }
+									<span class="ml-1 text-sm font-normal text-stone-600">{ fmt.Sprintf("· %d chap.", len(character.Appearances)) }</span>
+								</summary>
+								if len(character.Appearances) == 0 {
+									<p class="mt-3 text-sm text-stone-600">Aucune mention trouvée.</p>
+								}
+								<ul class="mt-3 space-y-3">
+									for _, appearance := range character.Appearances {
+										<li data-chapter={ strconv.FormatInt(appearance.Chapter, 10) } x-show="!chapter || chapter === $el.dataset.chapter" class="border-l-2 border-emerald-700 pl-3">
+											<a class="text-sm font-semibold underline underline-offset-4" href={ templ.URL(readerURL(index.Book.ID) + "#" + chapterAnchor(appearance.Chapter)) }>{ chapterTitle(index, appearance.Chapter) }</a>
+											<p class="break-words text-sm text-stone-700">{ appearance.Excerpt }</p>
+										</li>
+									}
+								</ul>
+								<div class="mt-4 flex flex-wrap gap-3 border-t border-stone-200 pt-4">
+									<form method="post" action={ templ.URL(characterURL(index.Book.ID, character.ID) + "/edit") } class="flex flex-wrap items-center gap-2">
+										<label class="sr-only" for={ "name-" + strconv.FormatInt(character.ID, 10) }>Nouveau nom</label>
+										<input id={ "name-" + strconv.FormatInt(character.ID, 10) } name="name" required maxlength="120" value={ character.Name } class="rounded-lg border border-stone-300 px-3 py-1"/>
+										<button class="rounded-lg border border-emerald-900 px-3 py-1 text-sm font-semibold text-emerald-900">Renommer</button>
+									</form>
+									<details class="text-sm text-red-800">
+										<summary class="cursor-pointer py-1">Supprimer</summary>
+										<form method="post" action={ templ.URL(characterURL(index.Book.ID, character.ID) + "/delete") }>
+											<button class="mt-1 rounded border border-red-800 px-2 py-1">Confirmer</button>
+										</form>
+									</details>
+								</div>
+							</details>
+						}
+					</div>
+				}
+			</section>
+		</div>
+	}
+}
+
+templ Reader(book queries.Book, chapters []queries.Chapter) {
+	@layout(book.Title) {
+		<a href={ templ.URL(bookURL(book.ID)) } class="text-sm font-semibold text-emerald-900 underline underline-offset-4">Retour à l’index des personnages</a>
+		<h1 class="mt-6 font-serif text-5xl tracking-tight">{ book.Title }</h1>
+		if book.Author != "" {
+			<p class="mt-2 text-stone-600">{ book.Author }</p>
+		}
+		<div class="mt-9 grid items-start gap-8 md:grid-cols-[14rem_1fr]">
+			<nav aria-label="Sommaire" class="rounded-xl border border-stone-200 bg-stone-50 p-5 md:sticky md:top-6">
+				<h2 class="font-serif text-2xl">Sommaire</h2>
+				<ul class="mt-3 space-y-2 text-sm">
+					for _, chapter := range chapters {
+						<li><a class="underline underline-offset-4" href={ templ.URL("#" + chapterAnchor(chapter.Number)) }>{ chapter.Title }</a></li>
+					}
+				</ul>
+			</nav>
+			<article class="min-w-0 space-y-12 rounded-2xl border border-stone-200 bg-white px-6 py-8 md:px-12">
+				for _, chapter := range chapters {
+					<section id={ chapterAnchor(chapter.Number) } class="scroll-mt-6">
+						<h2 class="font-serif text-3xl">{ chapter.Title }</h2>
+						if chapter.Body == "" {
+							<p class="mt-4 text-stone-600">Le texte de ce chapitre n’a pas été conservé dans l’ancien registre.</p>
+						} else {
+							<p class="mt-5 whitespace-pre-wrap break-words font-serif text-lg leading-relaxed">{ chapter.Body }</p>
+						}
+					</section>
+				}
+			</article>
+		</div>
+	}
+}
