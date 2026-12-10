@@ -1,0 +1,48 @@
+server:
+  port: ${PORT:8081}
+spring:
+  application:
+    name: catalog
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:55432/lum?currentSchema=catalog}
+    username: ${DATABASE_USER:lum}
+    password: ${DATABASE_PASSWORD:lum}
+  flyway:
+    schemas: catalog
+    default-schema: catalog
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5673}
+    username: ${RABBITMQ_USER:lum}
+    password: ${RABBITMQ_PASSWORD:lum}
+    listener:
+      simple:
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
+  servlet:
+    multipart:
+      max-file-size: 5MB
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:}
+lum:
+  security:
+    public-paths: /api/catalog/auth/register,/api/catalog/auth/login,/api/catalog/auth/refresh,/api/catalog/.well-known/**
+  jwt:
+    access-minutes: ${JWT_ACCESS_MINUTES:60}
+    refresh-days: 7

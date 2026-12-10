@@ -1,0 +1,8 @@
+{
+  "name": "lum-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Parcours principal rejoué dans Chrome (puppeteer-core, aucun navigateur téléchargé).",
+  "scripts": { "test": "node parcours-principal.mjs" },
+  "devDependencies": { "puppeteer-core": "^24.0.0" }
+}

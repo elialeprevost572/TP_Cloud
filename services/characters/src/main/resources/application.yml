@@ -1,0 +1,47 @@
+server:
+  port: ${PORT:8082}
+spring:
+  application:
+    name: characters
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:55432/lum?currentSchema=characters}
+    username: ${DATABASE_USER:lum}
+    password: ${DATABASE_PASSWORD:lum}
+  flyway:
+    schemas: characters
+    default-schema: characters
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5673}
+    username: ${RABBITMQ_USER:lum}
+    password: ${RABBITMQ_PASSWORD:lum}
+    listener:
+      simple:
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${JWKS_URI:http://localhost:8081/api/catalog/.well-known/jwks.json}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:}
+lum:
+  security:
+    public-paths: ""
