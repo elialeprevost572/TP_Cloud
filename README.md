@@ -30,6 +30,8 @@ Docker, Java 21 ou plus récent, Maven 3.9 ou plus récent, Node 20 ou plus réc
 
 ### Démarrer
 
+Pas à pas, avec la liste des tests visuels : [`MODE-EMPLOI.md`](MODE-EMPLOI.md).
+
 ```sh
 scripts/dev.sh start        # PostgreSQL + RabbitMQ, compile si besoin, lance les 3 services et le front
 python3 tools/seed_demo.py  # crée l'espace de démonstration (une seule fois)
