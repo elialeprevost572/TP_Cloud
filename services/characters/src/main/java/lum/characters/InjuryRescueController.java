@@ -50,7 +50,7 @@ public class InjuryRescueController {
 
     private UUID dateId(UUID w, Object raw) {
         D d = DateJson.parse(raw);
-        return d == null ? null : dates.findOrCreate(w, d.year(), d.label(), d.ordinal());
+        return d == null ? null : dates.findOrCreate(w, d);
     }
 
     private static String text(Object o) { return o == null || o.toString().isBlank() ? null : o.toString().strip(); }

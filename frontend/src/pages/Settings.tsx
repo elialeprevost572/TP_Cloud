@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, del, patch, post, put } from '../api'
 import { useApi } from '../hooks'
+import MomentsEditor from '../components/MomentsEditor'
 import type { Rank } from '../types'
 
 type StatSystem = { name: string; minValue: number; maxValue: number | null; indicators: { code: string; label: string }[] }
@@ -64,6 +65,7 @@ export default function Settings() {
           </>
         )}
       </section>
+      <div className="md:col-span-2"><MomentsEditor /></div>
       {error && <p className="text-sm text-red-600 md:col-span-2">{error}</p>}
     </div>
   )

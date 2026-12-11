@@ -89,7 +89,7 @@ public class ChildCrud {
             Object value = switch (f.type()) {
                 case DATE -> {
                     D d = DateJson.parse(v);
-                    yield d == null ? null : dates.findOrCreate(ws, d.year(), d.label(), d.ordinal());
+                    yield d == null ? null : dates.findOrCreate(ws, d);
                 }
                 case INT -> {
                     if (v == null || (v instanceof String str && str.isBlank())) yield null;

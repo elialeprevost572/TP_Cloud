@@ -42,4 +42,20 @@ class ScopeApiTest extends ApiTestSupport {
         assertEquals(201, post(a, "/" + connor + "/memberships", Map.of("organization", "Hermès", "orgType", "BUNGALOW", "from", Map.of("year", 2004))).status());
         assertEquals(1, get(a, "?organizationId=" + bungalow).list().size());
     }
+
+    @Test
+    void filtreParImportanceDansLHistoire() {
+        var a = newAccount();
+        UUID central = post(a, "", Map.of("displayName", "Connor", "importance", 5)).id();
+        UUID mention = post(a, "", Map.of("displayName", "Passant", "importance", 0)).id();
+        UUID major = post(a, "", Map.of("displayName", "Luke", "importance", 4)).id();
+        post(a, "/relationships", Map.of("characterAId", central, "characterBId", mention, "kind", "AMITIE"));
+        post(a, "/relationships", Map.of("characterAId", central, "characterBId", major, "kind", "RIVALITE"));
+        assertEquals(3, get(a, "").list().size());
+        assertEquals(2, get(a, "?minImportance=4").list().size(), "rôle majeur et central");
+        assertEquals(1, get(a, "?minImportance=5").list().size());
+        assertEquals(1, get(a, "?maxImportance=0").list().size(), "simples mentions seulement");
+        assertEquals(1, get(a, "?minImportance=1&maxImportance=4").list().size());
+        assertEquals(1, get(a, "/relationships?minImportance=4").list().size(), "la relation avec le simple passant sort du graphe");
+    }
 }

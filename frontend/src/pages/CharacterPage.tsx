@@ -2,7 +2,10 @@ import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { useApi } from '../hooks'
-import { MOMENTS, NARRATIVE_STATUS_LABEL, type BingoBook, type Book, type CharacterDetail } from '../types'
+import { NARRATIVE_STATUS_LABEL, type BingoBook, type Book, type CharacterDetail } from '../types'
+import MomentSelect from '../components/MomentSelect'
+import ScopeFilter from '../components/ScopeFilter'
+import { useScope } from '../scope'
 import BingoBookView from '../components/BingoBookView'
 import StatsView from '../components/StatsView'
 import { ageText } from '../components/QuickSheet'
@@ -32,7 +35,14 @@ export default function CharacterPage() {
   const [reader, setReader] = useState(false)
   const mode = reader ? 'reader' : 'chronological'
   const dated = year ? `?view_mode=${mode}&as_of=${year}&as_of_ordinal=${moment}` : ''
-  const q = year ? dated : '?view_mode=author'
+  // Étude par tome / partie / chapitre : la période va de la première à la dernière date narrative des chapitres choisis
+  const sc = useScope()
+  const studied = sc.scope.chapterId ? sc.chapters.filter((c) => c.id === sc.scope.chapterId) : sc.scope.bookId ? sc.chapters : []
+  const keys = studied.map((c) => c.narrativeSortKey).filter((k): k is number => !!k)
+  const keyFrom = keys.length ? Math.min(...keys) : null
+  const keyTo = keys.length ? Math.max(...keys) : null
+  const period = keyFrom != null ? `&key_from=${keyFrom}&key_to=${keyTo}` : ''
+  const q = (year ? dated : '?view_mode=author') + period
   const sheet = useApi<BingoBook>(`/api/characters/${characterId}/bingo-book${q}`, [q])
   const detail = useApi<CharacterDetail>(`/api/characters/${characterId}`)
 
@@ -69,12 +79,21 @@ export default function CharacterPage() {
           <div><label className="label">Consulter à la date</label>
             <input className="input w-24" type="number" placeholder="année" value={year} onChange={(e) => setYear(e.target.value)} /></div>
           <div><label className="label">Moment</label>
-            <select className="input" value={moment} onChange={(e) => setMoment(e.target.value)} disabled={!year}>{MOMENTS.map((m) => <option key={m.ordinal} value={m.ordinal}>{m.label}</option>)}</select></div>
+            <MomentSelect year={year} value={moment} onChange={setMoment} disabled={!year} /></div>
           {year && <label className="flex items-center gap-1 text-sm" title="Masque aussi les faits non confirmés et les relations secrètes"><input type="checkbox" checked={reader} onChange={(e) => setReader(e.target.checked)} /> Mode lecteur</label>}
           {year && <button className="btn-ghost" onClick={() => setYear('')}>Mode auteur</button>}
           <button className="btn-ghost" onClick={exportMd}>Exporter (Markdown)</button>
         </div>
       </header>
+      <details className="card" open={!!sc.scope.bookId}>
+        <summary className="cursor-pointer text-sm font-semibold">Étudier par tome, partie ou chapitre{keyFrom != null ? ' — période active' : ''}</summary>
+        <div className="mt-3 space-y-2">
+          <ScopeFilter s={sc} show={{ organization: false, date: false, importance: false }} />
+          {sc.scope.bookId && keyFrom == null && <p className="text-sm text-amber-700">Aucun chapitre de cette sélection n’a de date narrative : renseignez-la dans « Informations » du chapitre pour pouvoir limiter les rangs, statistiques et événements à ce tome.</p>}
+          {keyFrom != null && <p className="text-sm text-stone-500">Rangs, statistiques et événements limités à la période des chapitres choisis ({Math.floor(keyFrom / 10000)}{keyTo != null && Math.floor(keyTo / 10000) !== Math.floor(keyFrom / 10000) ? ` à ${Math.floor(keyTo / 10000)}` : ''}). Le rang atteint avant cette période est rappelé en tête.</p>}
+          {sc.scope.seriesId && !sc.scope.bookId && <p className="text-sm text-stone-500">Choisissez un tome pour limiter l’étude à une période.</p>}
+        </div>
+      </details>
       {year && <p className="rounded bg-indigo-50 p-2 text-sm text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">{reader ? 'Mode lecteur : seuls les faits confirmés et connus à cette date sont affichés ; les secrets et relations secrètes non révélés sont masqués.' : 'Mode chronologique : seuls les faits connus à cette date sont affichés (protection contre les révélations futures).'}</p>}
 
       <div className="flex gap-2 border-b border-stone-200 dark:border-stone-800">
@@ -108,7 +127,7 @@ export default function CharacterPage() {
         </div>
       )}
       {tab === 'appearances' && <Appearances id={characterId!} />}
-      {tab === 'timeline' && <Timeline id={characterId!} />}
+      {tab === 'timeline' && <Timeline id={characterId!} period={period} />}
       {tab === 'identity' && detail.data && <IdentityTab d={detail.data} narrativeStatus={b.narrativeStatus} onChange={() => { void detail.reload(); void sheet.reload() }} />}
     </div>
   )
@@ -149,8 +168,8 @@ function Appearances({ id }: { id: string }) {
   )
 }
 
-function Timeline({ id }: { id: string }) {
-  const rows = useApi<TimelineRow[]>(`/api/characters/${id}/timeline`)
+function Timeline({ id, period }: { id: string; period: string }) {
+  const rows = useApi<TimelineRow[]>(`/api/characters/${id}/timeline${period ? `?${period.slice(1)}` : ''}`, [period])
   return (
     <ol className="card relative space-y-2 border-l-2 border-indigo-200 pl-4 dark:border-indigo-900">
       {(rows.data ?? []).map((r, i) => (

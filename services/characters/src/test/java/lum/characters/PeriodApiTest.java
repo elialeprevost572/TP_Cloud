@@ -1,0 +1,62 @@
+package lum.characters;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+/** Étude d'une période (un tome, une partie, un chapitre) : rangs, relevés et événements limités à ses dates. */
+class PeriodApiTest extends ApiTestSupport {
+
+    private void snapshot(Account a, UUID c, int year, String label, String event) {
+        Map<String, Object> date = new HashMap<>();
+        date.put("year", year);
+        if (label != null) date.put("label", label);
+        Map<String, Object> body = new HashMap<>();
+        body.put("date", date);
+        body.put("values", Map.of("FOR", 50 + year - 2000));
+        if (event != null) body.put("eventName", event);
+        assertEquals(201, post(a, "/" + c + "/snapshots", body).status());
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Integer> years(Map<String, Object> stats) {
+        return ((List<Map<String, Object>>) stats.get("snapshots")).stream().map((s) -> ((Number) ((Map<String, Object>) s.get("date")).get("year")).intValue()).toList();
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void relevesRangsEtEvenementsParPeriode() {
+        var a = newAccount();
+        UUID c = post(a, "", Map.of("displayName", "Connor")).id();
+        snapshot(a, c, 2006, null, "Arrivée au camp");
+        snapshot(a, c, 2007, "Début d'été", "Arrivée au camp");
+        snapshot(a, c, 2007, "Fin d'été", null);
+        snapshot(a, c, 2008, null, null);
+        for (var rank : List.of(Map.of("code", "C", "year", 2006), Map.of("code", "B", "year", 2007), Map.of("code", "A", "year", 2008)))
+            assertEquals(201, post(a, "/" + c + "/ranks", Map.of("code", rank.get("code"), "date", Map.of("year", rank.get("year")))).status());
+
+        assertEquals(List.of(2006, 2007, 2007, 2008), years(get(a, "/" + c + "/statistics").map()));
+        // Tome daté « 2007 » (sans moment) : toute l'année 2007
+        assertEquals(List.of(2007, 2007), years(get(a, "/" + c + "/statistics?key_from=20070000&key_to=20070000").map()));
+        // Tome qui commence au début d'été 2007 : le relevé de 2006 et celui de 2007 antérieur au moment sont écartés
+        var from = get(a, "/" + c + "/statistics?key_from=" + (20070000 + 1)).map();
+        assertEquals(List.of(2007, 2007, 2008), years(from));
+
+        // Événements et chronologie limités à la période
+        assertEquals(2, get(a, "/events").list().size());
+        assertEquals(1, get(a, "/events?key_from=20070000&key_to=20070000").list().size());
+        assertEquals(1, get(a, "/" + c + "/timeline?key_from=20080000&key_to=20080000").list().stream().filter((t) -> "RANG".equals(t.get("kind"))).count());
+
+        // Rangs : ceux de la période, précédés du rang atteint avant (rang de départ)
+        var sheet = get(a, "/" + c + "/bingo-book?key_from=20070000&key_to=20070000").map();
+        var ranks = (List<Map<String, Object>>) ((Map<String, Object>) ((Map<String, Object>) sheet.get("sections")).get("ranks")).get("history");
+        assertEquals(List.of("C", "B"), ranks.stream().map((r) -> (String) r.get("code")).toList());
+        assertEquals(true, ranks.get(0).get("carriedOver"));
+        assertEquals("B", sheet.get("currentRank"));
+        assertEquals(200, get(a, "/" + c + "/bingo-book").status());
+    }
+}

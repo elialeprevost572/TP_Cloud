@@ -3,10 +3,11 @@ import { Link, useNavigate } from 'react-router-dom'
 import { del, patch, post } from '../api'
 import { useApi } from '../hooks'
 import {
-  IMPORTANCE_LABELS, LIFE_KINDS, MOMENTS, NARRATIVE_STATUS_LABEL, STATUS_LABEL, VALIDATION_STATUSES, dateFrom, when,
+  IMPORTANCE_LABELS, LIFE_KINDS, NARRATIVE_STATUS_LABEL, STATUS_LABEL, VALIDATION_STATUSES, when,
   type Book, type CharacterDetail, type LifeEvent, type Membership,
 } from '../types'
 import CustomFieldsForm from './CustomFieldsForm'
+import DateInput, { emptyDate, valueToDate, type DateValue } from './DateInput'
 import EditForm from './EditForm'
 import NamesEditor, { type NameRow } from './NamesEditor'
 
@@ -121,8 +122,7 @@ function NamesSection({ d, run }: { d: CharacterDetail; run: Run }) {
 
 function LifeSection({ d, status, events, run }: { d: CharacterDetail; status: string; events: LifeEvent[]; run: Run }) {
   const [kind, setKind] = useState('DECES')
-  const [year, setYear] = useState('')
-  const [moment, setMoment] = useState('9999')
+  const [lifeDate, setLifeDate] = useState<DateValue>(emptyDate)
   const [validation, setValidation] = useState('CONFIRME')
   const [comment, setComment] = useState('')
   return (
@@ -141,12 +141,11 @@ function LifeSection({ d, status, events, run }: { d: CharacterDetail; status: s
       </ul>
       <form className="grid grid-cols-2 gap-2" onSubmit={(e) => {
         e.preventDefault()
-        void run(() => post(`/api/characters/${d.id}/events`, { kind, date: dateFrom(year, moment), status: validation, comment: comment || null })).then(() => { setYear(''); setComment('') })
+        void run(() => post(`/api/characters/${d.id}/events`, { kind, date: valueToDate(lifeDate), status: validation, comment: comment || null })).then(() => { setLifeDate(emptyDate); setComment('') })
       }}>
         <div><label className="label">Changement</label><select className="input" value={kind} onChange={(e) => setKind(e.target.value)}>{LIFE_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}</select></div>
         <div><label className="label">Validation</label><select className="input" value={validation} onChange={(e) => setValidation(e.target.value)}>{VALIDATION_STATUSES.map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}</select></div>
-        <div><label className="label">Année narrative *</label><input className="input" type="number" value={year} onChange={(e) => setYear(e.target.value)} required /></div>
-        <div><label className="label">Moment</label><select className="input" value={moment} onChange={(e) => setMoment(e.target.value)}>{MOMENTS.map((m) => <option key={m.ordinal} value={m.ordinal}>{m.label}</option>)}</select></div>
+        <div className="col-span-2"><DateInput value={lifeDate} onChange={setLifeDate} required /></div>
         <div className="col-span-2"><label className="label">Commentaire</label><input className="input" value={comment} onChange={(e) => setComment(e.target.value)} /></div>
         <div className="col-span-2"><button className="btn-ghost">Ajouter au statut</button></div>
       </form>

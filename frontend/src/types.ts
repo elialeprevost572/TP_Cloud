@@ -74,29 +74,6 @@ export const STATUS_LABEL: Record<string, string> = {
   A_VERIFIER: 'à vérifier', REJETE: 'rejeté', INCONNU: 'inconnu',
 }
 
-/** Moments de l'année proposés par le sélecteur temporel (ordinal des dates narratives). */
-export const MOMENTS: { label: string; ordinal: number }[] = [
-  { label: 'Toute l’année', ordinal: 9999 }, { label: 'Début d’été', ordinal: 200 }, { label: 'Guérilla', ordinal: 400 },
-  { label: 'Avant le Styx / Labyrinthe', ordinal: 500 }, { label: 'Après le Styx', ordinal: 520 },
-  { label: 'Manhattan', ordinal: 600 }, { label: 'Après Manhattan', ordinal: 700 }, { label: 'Fin d’été', ordinal: 800 },
-]
-
-/** Date narrative d'un chapitre à partir d'une année et d'un moment (ordinal « 9999 » = toute l'année). Sans année : aucune date. */
-export function narrativeFrom(year: string | number | null | undefined, moment: string): { label: string | null; key: number | null } {
-  if (year == null || String(year).trim() === '') return { label: null, key: null }
-  const y = Number(year)
-  const mo = MOMENTS.find((m) => String(m.ordinal) === moment)
-  const whole = moment === '9999' || !mo
-  return { label: `${whole ? '' : mo.label + ' '}${y}`, key: y * 10000 + (whole ? 0 : Number(moment)) }
-}
-
-/** Opération inverse : année et moment (valeur de sélecteur) déduits de la clé de tri d'un chapitre. */
-export function narrativeParts(key?: number | null): { year: string; moment: string } {
-  if (!key) return { year: '', moment: '9999' }
-  const ord = key % 10000
-  return { year: String(Math.floor(key / 10000)), moment: MOMENTS.some((m) => m.ordinal === ord) ? String(ord) : '9999' }
-}
-
 /** Niveaux d'importance narrative d'un personnage (cahier des charges §13.3). */
 export const IMPORTANCE_LABELS = [
   'Simple mention', 'Figuration', 'Intervention mineure', 'Rôle secondaire significatif', 'Rôle majeur', 'Personnage central',
@@ -117,13 +94,6 @@ export const LIFE_KINDS = [
 
 export const VALIDATION_STATUSES = Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label }))
 
-/** Date narrative partielle pour l'API des faits : année + moment (« toute l'année » = pas de libellé). */
-export function dateFrom(year: string | number, moment: string): { year: number; label: string | null; ordinal: number | null } {
-  const mo = MOMENTS.find((m) => String(m.ordinal) === moment)
-  const whole = !mo || mo.ordinal === 9999
-  return { year: Number(year), label: whole ? null : mo.label, ordinal: whole ? null : mo.ordinal }
-}
-
 export type CharacterDetail = {
   id: string; displayName: string; gender?: string; species?: string; birthYear?: number; importance: number
   description?: string; origin?: string; familyNote?: string; finalSituation?: string
@@ -140,7 +110,11 @@ export type Membership = {
 export const ORG_TYPE_LABEL: Record<string, string> = {
   BUNGALOW: 'Bungalow', FACTION: 'Faction', ARMEE: 'Armée', EQUIPE: 'Équipe', ALLIANCE: 'Alliance',
   FAMILLE: 'Famille', INSTITUTION: 'Institution', UNITE_MILITAIRE: 'Unité militaire', DIVINITE: 'Divinité',
+  GUILDE: 'Guilde', ORDRE: 'Ordre', CLAN: 'Clan', TRIBU: 'Tribu', ROYAUME: 'Royaume', GOUVERNEMENT: 'Gouvernement', ECOLE: 'École',
+  ENTREPRISE: 'Entreprise', CULTE: 'Culte', GROUPE: 'Groupe', CONSEIL: 'Conseil',
 }
+/** Libellé d'un type : les types ajoutés par l'utilisateur sont affichés tels quels. */
+export const orgTypeLabel = (t: string) => ORG_TYPE_LABEL[t] ?? t
 export type Organization = {
   id: string; name: string; orgType: string; description?: string; symbol?: string; parentId?: string; parentName?: string
   founded?: NarrativeDate | null; dissolved?: NarrativeDate | null; memberCount: number

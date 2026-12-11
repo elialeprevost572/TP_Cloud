@@ -190,6 +190,8 @@ public class RegistryController {
     public void delete(@PathVariable String type, @PathVariable UUID id) {
         UUID w = WorkspaceContext.requireWrite().workspaceId();
         Kind k = kind(type);
+        // Les liens de personnages supprimés sont invisibles : ils ne doivent pas bloquer la suppression
+        jdbc.sql("delete from " + k.linkTable() + " where " + k.linkItem() + " = :i and character_id in (select id from characters where deleted_at is not null)").param("i", id).update();
         Map<String, Object> r = row(k, w, id);
         long used = ((Number) r.get("usage")).longValue();
         if (type.equals("weapons")) used += jdbc.sql("select count(*) from technique_weapons where weapon_id = :i").param("i", id).query(Long.class).single();

@@ -39,8 +39,9 @@ public class BingoBookService {
             new String[]{"departure", "Défection, départ ou décès éventuel"});
 
     /** Fenêtre temporelle : null = mode auteur (tout). */
-    public record AsOf(Integer year, Integer ordinal, boolean reader) {
-        public AsOf(Integer year, Integer ordinal) { this(year, ordinal, false); }
+    public record AsOf(Integer year, Integer ordinal, boolean reader, Integer fromKey) {
+        public AsOf(Integer year, Integer ordinal) { this(year, ordinal, false, null); }
+        public AsOf(Integer year, Integer ordinal, boolean reader) { this(year, ordinal, reader, null); }
         Integer key() {
             return year == null ? null : year * 10000 + (ordinal == null ? 9999 : ordinal);
         }
@@ -63,12 +64,37 @@ public class BingoBookService {
         return d;
     }
 
+    /** Début de la période étudiée (un tome, une partie, un chapitre) : les faits antérieurs sont écartés. Propre au thread de la requête. */
+    private static final ThreadLocal<Integer> FROM = new ThreadLocal<>();
+
+    /** Fait daté ponctuel dans la période ? Sans date, il ne peut pas être situé : écarté quand une période est demandée. */
+    private static boolean pointOk(Object sortKey) {
+        Integer from = FROM.get();
+        return from == null || (sortKey != null && ((Number) sortKey).intValue() >= from);
+    }
+
+    /** Fait durable (appartenance, possession…) : il compte s'il n'a pas pris fin avant le début de la période. */
+    private static boolean intervalOk(Object endKey) {
+        Integer from = FROM.get();
+        return from == null || endKey == null || ((Number) endKey).intValue() >= from;
+    }
+
     /** Vrai si le fait est visible à la date demandée. Un fait sans date reste visible (marqué « date inconnue »). */
     private static boolean visible(Object sortKey, Integer k) {
         return k == null || sortKey == null || ((Number) sortKey).intValue() <= k;
     }
 
     public Map<String, Object> sheet(UUID ws, UUID cid, AsOf asOf, boolean excludeRejected) {
+        Integer previous = FROM.get();
+        if (asOf != null && asOf.fromKey() != null) FROM.set(asOf.fromKey());
+        try {
+            return sheetInPeriod(ws, cid, asOf, excludeRejected);
+        } finally {
+            if (previous == null) FROM.remove(); else FROM.set(previous);
+        }
+    }
+
+    private Map<String, Object> sheetInPeriod(UUID ws, UUID cid, AsOf asOf, boolean excludeRejected) {
         Integer k = asOf == null ? null : asOf.key();
         var rows = jdbc.sql("select display_name, birth_year, description, importance from characters where id = :i and workspace_id = :w and deleted_at is null")
                 .param("i", cid).param("w", ws).query().listOfRows();
@@ -98,7 +124,7 @@ public class BingoBookService {
         List<Map<String, Object>> orgs = new ArrayList<>();
         List<Map<String, Object>> parents = new ArrayList<>();
         for (var m : memberships) {
-            if (!visible(m.get("f_sort_key"), k)) continue;
+            if (!visible(m.get("f_sort_key"), k) || !intervalOk(m.get("t_sort_key"))) continue;
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("organization", m.get("organization"));
             v.put("type", m.get("org_type"));
@@ -127,14 +153,25 @@ public class BingoBookService {
                 where h.character_id = :c""" + statusFilter.formatted("h.validation_status") + " order by d.sort_key, r.position"))
                 .param("c", cid).query().listOfRows();
         List<Map<String, Object>> rankHistory = new ArrayList<>();
+        Map<String, Object> beforePeriod = null;   // dernier rang connu avant la période : c'est le rang de départ
         for (var r : rankRows) {
             if (!visible(r.get("d_sort_key"), k)) continue;
+            if (!pointOk(r.get("d_sort_key"))) { beforePeriod = r; continue; }
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("code", r.get("code"));
             v.put("date", date(r, "d_"));
             v.put("validationStatus", r.get("validation_status"));
             v.put("comment", r.get("comment"));
             rankHistory.add(v);
+        }
+        if (beforePeriod != null) {
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("code", beforePeriod.get("code"));
+            v.put("date", date(beforePeriod, "d_"));
+            v.put("validationStatus", beforePeriod.get("validation_status"));
+            v.put("comment", beforePeriod.get("comment"));
+            v.put("carriedOver", true);   // rang atteint avant la période étudiée
+            rankHistory.add(0, v);
         }
         String rankChain = String.join(" → ", rankHistory.stream().map(r -> {
             var d = (Map<?, ?>) r.get("date");
@@ -192,7 +229,7 @@ public class BingoBookService {
                 left join characters h on h.id = i.healer_id and h.deleted_at is null
                 where i.character_id = :c""" + statusFilter.formatted("i.validation_status") + " order by d.sort_key nulls first"))
                 .param("c", cid).query().listOfRows()) {
-            if (!visible(r.get("d_sort_key"), k)) continue;
+            if (!visible(r.get("d_sort_key"), k) || !pointOk(r.get("d_sort_key"))) continue;
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("kind", "BLESSURE");
             v.put("date", date(r, "d_"));
@@ -225,7 +262,7 @@ public class BingoBookService {
                 where s.character_id = :c
                 order by d_sort_key nulls first
                 """.replace("@LIFE@", FactsService.LIFE_SQL)).param("c", cid).query().listOfRows()) {
-            if (!visible(e.get("d_sort_key"), k)) continue;
+            if (!visible(e.get("d_sort_key"), k) || !pointOk(e.get("d_sort_key"))) continue;
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("name", e.get("name"));
             v.put("category", e.get("category"));
@@ -244,7 +281,7 @@ public class BingoBookService {
                 left join narrative_dates d on d.id = r.date_id
                 where (r.rescued_id = :c or r.rescuer_id = :c)""" + statusFilter.formatted("r.validation_status") + " order by d.sort_key nulls first, o.display_name"))
                 .param("c", cid).query().listOfRows()) {
-            if (!visible(r.get("d_sort_key"), k)) continue;
+            if (!visible(r.get("d_sort_key"), k) || !pointOk(r.get("d_sort_key"))) continue;
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("direction", r.get("direction"));
             v.put("otherId", r.get("other_id"));
@@ -263,7 +300,7 @@ public class BingoBookService {
                 from event_participants p join events e on e.id = p.event_id left join narrative_dates d on d.id = e.date_id
                 where p.character_id = :c and e.category in (@LIFE@) order by d.sort_key nulls first
                 """.replace("@LIFE@", FactsService.LIFE_SQL)).param("c", cid).query().listOfRows()) {
-            if (!visible(e.get("d_sort_key"), k)) continue;
+            if (!visible(e.get("d_sort_key"), k) || !pointOk(e.get("d_sort_key"))) continue;
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("category", e.get("category"));
             v.put("name", e.get("name"));
@@ -311,6 +348,7 @@ public class BingoBookService {
         List<Map<String, Object>> out = new ArrayList<>();
         for (var r : rows) {
             if (!visible(r.get("f_sort_key"), k)) continue;
+            if (hasEnd ? !intervalOk(r.get("t_sort_key")) : !pointOk(r.get("f_sort_key"))) continue;
             Map<String, Object> v = new LinkedHashMap<>();
             for (var e : r.entrySet()) {
                 if (e.getKey().startsWith("f_") || e.getKey().startsWith("t_")) continue;
@@ -356,6 +394,17 @@ public class BingoBookService {
         return statistics(ws, cid, k, excludeRejected, false);
     }
 
+    /** Relevés d'une période : seuls ceux dont la date est comprise entre fromKey et k (bornes facultatives). */
+    public Map<String, Object> statistics(UUID ws, UUID cid, Integer k, boolean excludeRejected, boolean confirmedOnly, Integer fromKey) {
+        Integer previous = FROM.get();
+        if (fromKey != null) FROM.set(fromKey);
+        try {
+            return statistics(ws, cid, k, excludeRejected, confirmedOnly);
+        } finally {
+            if (previous == null) FROM.remove(); else FROM.set(previous);
+        }
+    }
+
     public Map<String, Object> statistics(UUID ws, UUID cid, Integer k, boolean excludeRejected, boolean confirmedOnly) {
         UUID sys = defaults.statSystem(ws);
         List<String> codes = jdbc.sql("select code from stat_indicators where stat_system_id = :s order by position").param("s", sys).query(String.class).list();
@@ -377,7 +426,7 @@ public class BingoBookService {
 
         List<Map<String, Object>> list = new ArrayList<>();
         for (var s : snaps) {
-            if (!visible(s.get("d_sort_key"), k)) continue;
+            if (!visible(s.get("d_sort_key"), k) || !pointOk(s.get("d_sort_key"))) continue;
             String st = (String) s.get("validation_status");
             if (excludeRejected && ("REJETE".equals(st) || "SUGGESTION_IA".equals(st))) continue;
             if (confirmedOnly && !"CONFIRME".equals(st)) continue;

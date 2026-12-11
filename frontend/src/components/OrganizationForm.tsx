@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ORG_TYPE_LABEL, type Organization } from '../types'
+import { orgTypeLabel, type Organization } from '../types'
+import OrgTypeSelect from './OrgTypeSelect'
 import DateInput, { dateToValue, emptyDate, valueToDate, type DateValue } from './DateInput'
 
 /** Création et modification d'une organisation : bungalow, faction, armée, équipe, alliance, famille, institution, unité, divinité. */
@@ -25,12 +26,12 @@ export default function OrganizationForm({ initial, organizations, onSave, onCan
     }}>
       <div><label className="label">Nom *</label><input className="input" value={name} onChange={(e) => setName(e.target.value)} required /></div>
       <div><label className="label">Type</label>
-        <select className="input" value={orgType} onChange={(e) => setOrgType(e.target.value)}>{Object.entries(ORG_TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+        <OrgTypeSelect value={orgType} onChange={setOrgType} /></div>
       <div><label className="label">Symbole</label><input className="input" value={symbol} onChange={(e) => setSymbol(e.target.value)} placeholder="Caducée, emblème…" /></div>
       <div><label className="label">Organisation parente</label>
         <select className="input" value={parent} onChange={(e) => setParent(e.target.value)}>
           <option value="">—</option>
-          {organizations.filter((o) => o.id !== initial?.id).map((o) => <option key={o.id} value={o.id}>{o.name} ({ORG_TYPE_LABEL[o.orgType] ?? o.orgType})</option>)}
+          {organizations.filter((o) => o.id !== initial?.id).map((o) => <option key={o.id} value={o.id}>{o.name} ({orgTypeLabel(o.orgType)})</option>)}
         </select></div>
       <div className="md:col-span-2"><label className="label">Description</label><textarea className="input h-20" value={description} onChange={(e) => setDescription(e.target.value)} /></div>
       <div className="md:col-span-2"><DateInput label="Année de création" value={founded} onChange={setFounded} /></div>

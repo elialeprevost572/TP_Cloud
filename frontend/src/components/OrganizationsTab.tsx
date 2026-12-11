@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { del, patch, post } from '../api'
 import { useApi } from '../hooks'
-import { ORG_TYPE_LABEL, STATUS_LABEL, VALIDATION_STATUSES, when, type Command, type Membership, type Organization } from '../types'
+import { orgTypeLabel, STATUS_LABEL, VALIDATION_STATUSES, when, type Command, type Membership, type Organization } from '../types'
+import OrgTypeSelect from './OrgTypeSelect'
 import DateInput, { dateToValue, emptyDate, valueToDate, type DateValue } from './DateInput'
 
 const NEW_ORG = '__new__'
@@ -39,7 +40,7 @@ export default function OrganizationsTab({ characterId, onChange }: { characterI
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span><Link className="text-indigo-600 underline" to={`/organizations/${m.organizationId}`}>{m.organization}</Link>
-                    {' '}<span className="tag">{ORG_TYPE_LABEL[m.orgType] ?? m.orgType}</span>{m.role ? ` — ${m.role}` : ''} <span className="text-stone-500">{period(m.from, m.to)}</span>
+                    {' '}<span className="tag">{orgTypeLabel(m.orgType)}</span>{m.role ? ` — ${m.role}` : ''} <span className="text-stone-500">{period(m.from, m.to)}</span>
                     {m.validationStatus !== 'CONFIRME' && <span className="tag ml-1">{STATUS_LABEL[m.validationStatus]}</span>}{m.comment ? ` · ${m.comment}` : ''}</span>
                   <span className="flex gap-3 text-xs"><button className="text-indigo-600 underline" onClick={() => setEditing(`m:${m.id}`)}>Modifier</button>
                     <button className="text-red-600 underline" onClick={() => { if (window.confirm(`Retirer l’appartenance à « ${m.organization} » ?`)) void run(() => del(`${base}/memberships/${m.id}`)) }}>Retirer</button></span>
@@ -107,7 +108,7 @@ function PeriodForm({ kind, orgs, initial, onSave, onCancel }: {
       <div><label className="label">Organisation{kind === 'membership' ? ' *' : ''}</label>
         <select className="input" value={orgId} onChange={(e) => setOrgId(e.target.value)} required={kind === 'membership'}>
           <option value="">{kind === 'membership' ? 'Choisir…' : 'Aucune (fonction seule)'}</option>
-          {orgs.map((o) => <option key={o.id} value={o.id}>{o.name} ({ORG_TYPE_LABEL[o.orgType] ?? o.orgType})</option>)}
+          {orgs.map((o) => <option key={o.id} value={o.id}>{o.name} ({orgTypeLabel(o.orgType)})</option>)}
           <option value={NEW_ORG}>+ Nouvelle organisation…</option>
         </select></div>
       <div><label className="label">{kind === 'membership' ? 'Rôle' : 'Fonction *'}</label>
@@ -115,7 +116,7 @@ function PeriodForm({ kind, orgs, initial, onSave, onCancel }: {
       {creating && (
         <>
           <div><label className="label">Nom de la nouvelle organisation *</label><input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} required /></div>
-          <div><label className="label">Type</label><select className="input" value={newType} onChange={(e) => setNewType(e.target.value)}>{Object.entries(ORG_TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+          <div><label className="label">Type</label><OrgTypeSelect value={newType} onChange={setNewType} /></div>
         </>
       )}
       <div className="md:col-span-2"><DateInput label="Depuis (année)" value={from} onChange={setFrom} /></div>

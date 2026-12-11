@@ -35,6 +35,21 @@ public class BingoBookController {
         this.jdbc = jdbc;
     }
 
+    /** Fin d'une période : une date sans moment (« 2008 ») veut dire quelque part dans l'année, donc jusqu'à la fin de cette année. */
+    static Integer upperKey(Integer keyTo) {
+        return keyTo == null ? null : (keyTo % 10000 == 0 ? keyTo + 9999 : keyTo);
+    }
+
+    /** Date de consultation et/ou période étudiée (un tome, une partie, un chapitre) : key_from et key_to sont des clés année × 10 000 + moment. */
+    static BingoBookService.AsOf asOf(String viewMode, Integer year, Integer ordinal, Integer keyFrom, Integer keyTo) {
+        var base = asOf(viewMode, year, ordinal);
+        if (keyFrom == null && keyTo == null) return base;
+        Integer upper = base == null ? null : base.key();
+        Integer to = upperKey(keyTo);
+        if (to != null && (upper == null || to < upper)) upper = to;
+        return new BingoBookService.AsOf(upper == null ? null : upper / 10000, upper == null ? null : upper % 10000, base != null && base.reader(), keyFrom);
+    }
+
     static BingoBookService.AsOf asOf(String viewMode, Integer year, Integer ordinal) {
         String mode = viewMode == null ? (year == null ? "author" : "chronological") : viewMode;
         return switch (mode) {
@@ -56,9 +71,11 @@ public class BingoBookController {
     public Map<String, Object> bingoBook(@PathVariable UUID id,
                                          @RequestParam(name = "view_mode", required = false) String viewMode,
                                          @RequestParam(name = "as_of", required = false) Integer year,
-                                         @RequestParam(name = "as_of_ordinal", required = false) Integer ordinal) {
+                                         @RequestParam(name = "as_of_ordinal", required = false) Integer ordinal,
+                                         @RequestParam(name = "key_from", required = false) Integer keyFrom,
+                                         @RequestParam(name = "key_to", required = false) Integer keyTo) {
         UUID w = WorkspaceContext.require().workspaceId();
-        return service.sheet(w, id, asOf(viewMode, year, ordinal), false);
+        return service.sheet(w, id, asOf(viewMode, year, ordinal, keyFrom, keyTo), false);
     }
 
     @GetMapping("/{id}/statistics")
@@ -66,17 +83,21 @@ public class BingoBookController {
     public Map<String, Object> statistics(@PathVariable UUID id,
                                           @RequestParam(name = "view_mode", required = false) String viewMode,
                                           @RequestParam(name = "as_of", required = false) Integer year,
-                                          @RequestParam(name = "as_of_ordinal", required = false) Integer ordinal) {
+                                          @RequestParam(name = "as_of_ordinal", required = false) Integer ordinal,
+                                          @RequestParam(name = "key_from", required = false) Integer keyFrom,
+                                          @RequestParam(name = "key_to", required = false) Integer keyTo) {
         UUID w = WorkspaceContext.require().workspaceId();
         if (jdbc.sql("select count(*) from characters where id = :i and workspace_id = :w and deleted_at is null")
                 .param("i", id).param("w", w).query(Long.class).single() == 0) throw ApiException.notFound("Personnage");
-        var a = asOf(viewMode, year, ordinal);
-        return service.statistics(w, id, a == null ? null : a.key(), false, a != null && a.reader());
+        var a = asOf(viewMode, year, ordinal, keyFrom, keyTo);
+        return service.statistics(w, id, a == null ? null : a.key(), false, a != null && a.reader(), a == null ? null : a.fromKey());
     }
 
     /** Chronologie d'un personnage : rangs, relevés, événements et sauvetages, triés par date narrative. */
     @GetMapping("/{id}/timeline")
-    public List<Map<String, Object>> timeline(@PathVariable UUID id) {
+    public List<Map<String, Object>> timeline(@PathVariable UUID id,
+                                              @RequestParam(name = "key_from", required = false) Integer keyFrom,
+                                              @RequestParam(name = "key_to", required = false) Integer keyTo) {
         UUID w = WorkspaceContext.require().workspaceId();
         if (jdbc.sql("select count(*) from characters where id = :i and workspace_id = :w").param("i", id).param("w", w).query(Long.class).single() == 0)
             throw ApiException.notFound("Personnage");
@@ -95,20 +116,24 @@ public class BingoBookController {
                          d.year, d.label, d.sort_key from rescues r
                     join characters o on o.id = case when r.rescued_id = :c then r.rescuer_id else r.rescued_id end
                     left join narrative_dates d on d.id = r.date_id where r.rescued_id = :c or r.rescuer_id = :c
-                ) t order by sort_key nulls last, kind
-                """).param("c", id).query().listOfRows();
+                ) t where (cast(:kf as int) is null or sort_key >= :kf) and (cast(:kt as int) is null or sort_key <= :kt)
+                order by sort_key nulls last, kind
+                """).param("c", id).param("kf", keyFrom).param("kt", upperKey(keyTo)).query().listOfRows();
     }
 
     @GetMapping("/events")
-    public List<Map<String, Object>> events() {
+    public List<Map<String, Object>> events(@RequestParam(name = "key_from", required = false) Integer keyFrom,
+                                            @RequestParam(name = "key_to", required = false) Integer keyTo) {
         UUID w = WorkspaceContext.require().workspaceId();
         return jdbc.sql("""
                 select e.id, e.name, e.category, e.validation_status, d.year, d.label, d.sort_key,
                        (select count(*) from event_participants p where p.event_id = e.id)
                      + (select count(distinct s.character_id) from stat_snapshots s where s.event_id = e.id) as participant_count
                 from events e left join narrative_dates d on d.id = e.date_id
-                where e.workspace_id = :w order by d.sort_key nulls last, e.name
-                """).param("w", w).query().listOfRows();
+                where e.workspace_id = :w
+                  and (cast(:kf as int) is null or d.sort_key >= :kf) and (cast(:kt as int) is null or d.sort_key <= :kt)
+                order by d.sort_key nulls last, e.name
+                """).param("w", w).param("kf", keyFrom).param("kt", upperKey(keyTo)).query().listOfRows();
     }
 
     /** Export Markdown du Bingo Book, trié par prénom (comme le Bingo Book existant). */
@@ -118,15 +143,18 @@ public class BingoBookController {
                                          @RequestParam(required = false) UUID bookId,
                                          @RequestParam(required = false) List<UUID> chapterIds,
                                          @RequestParam(required = false) UUID organizationId,
+                                         @RequestParam(required = false) Integer minImportance, @RequestParam(required = false) Integer maxImportance,
                                          @RequestParam(name = "view_mode", required = false) String viewMode,
                                          @RequestParam(name = "as_of", required = false) Integer year,
                                          @RequestParam(name = "as_of_ordinal", required = false) Integer ordinal,
+                                         @RequestParam(name = "key_from", required = false) Integer keyFrom,
+                                         @RequestParam(name = "key_to", required = false) Integer keyTo,
                                          @RequestParam(defaultValue = "Bingo Book") String title) {
         UUID w = WorkspaceContext.require().workspaceId();
-        var asOf = asOf(viewMode, year, ordinal);
+        var asOf = asOf(viewMode, year, ordinal, keyFrom, keyTo);
         StringBuilder md = new StringBuilder("# ").append(title).append("\n\n");
         String letter = null;
-        for (UUID id : orderedIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, organizationId, asOf == null ? null : asOf.key()))) {
+        for (UUID id : orderedIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, organizationId, asOf == null ? null : asOf.key(), minImportance, maxImportance))) {
             var sheet = service.sheet(w, id, asOf, true);
             String name = (String) sheet.get("displayName");
             String l = name.isEmpty() ? "#" : name.substring(0, 1).toUpperCase();
@@ -160,6 +188,7 @@ public class BingoBookController {
                                                     @RequestParam(required = false) UUID bookId,
                                                     @RequestParam(required = false) List<UUID> chapterIds,
                                                     @RequestParam(required = false) UUID organizationId,
+                                                    @RequestParam(required = false) Integer minImportance, @RequestParam(required = false) Integer maxImportance,
                                                     @RequestParam(name = "view_mode", required = false) String viewMode,
                                                     @RequestParam(name = "as_of", required = false) Integer year,
                                                     @RequestParam(name = "as_of_ordinal", required = false) Integer ordinal,
@@ -169,7 +198,7 @@ public class BingoBookController {
         Integer k = asOf == null ? null : asOf.key();
         StringBuilder md = new StringBuilder("# ").append(title).append("\n\n");
         String letter = null;
-        for (UUID id : orderedIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, organizationId, k))) {
+        for (UUID id : orderedIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, organizationId, k, minImportance, maxImportance))) {
             var sheet = biographies.sheet(w, id, k, asOf != null && asOf.reader());
             String name = (String) sheet.get("displayName");
             String l = name.isEmpty() ? "#" : name.substring(0, 1).toUpperCase();

@@ -72,6 +72,7 @@ public class CharacterController {
     public List<CharacterSummary> list(@RequestParam(required = false) String q, @RequestParam(required = false) UUID seriesId,
                                        @RequestParam(required = false) UUID bookId, @RequestParam(required = false) List<UUID> chapterIds,
                                        @RequestParam(required = false) UUID organizationId,
+                                       @RequestParam(required = false) Integer minImportance, @RequestParam(required = false) Integer maxImportance,
                                        @RequestParam(name = "as_of", required = false) Integer year,
                                        @RequestParam(name = "as_of_ordinal", required = false) Integer ordinal) {
         UUID w = WorkspaceContext.require().workspaceId();
@@ -83,7 +84,7 @@ public class CharacterController {
                        or exists (select 1 from character_aliases a where a.character_id = c.id and a.normalized_value like :q))
                 order by first_name, c.display_name
                 """).param("w", w).param("q", nq).query(CharacterSummary.class).list();
-        var in = scopes.characterIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, organizationId, year == null ? null : year * 10000 + (ordinal == null ? 9999 : ordinal)));
+        var in = scopes.characterIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, organizationId, year == null ? null : year * 10000 + (ordinal == null ? 9999 : ordinal), minImportance, maxImportance));
         return in == null ? all : all.stream().filter(c -> in.contains(c.id())).toList();
     }
 
@@ -255,8 +256,8 @@ public class CharacterController {
 
     // ---- Listes par série et par livre (routes du cahier des charges)
     @GetMapping("/by-series/{seriesId}")
-    public List<CharacterSummary> bySeries(@PathVariable UUID seriesId) { return list(null, seriesId, null, null, null, null, null); }
+    public List<CharacterSummary> bySeries(@PathVariable UUID seriesId) { return list(null, seriesId, null, null, null, null, null, null, null); }
 
     @GetMapping("/by-book/{bookId}")
-    public List<CharacterSummary> byBook(@PathVariable UUID bookId) { return list(null, null, bookId, null, null, null, null); }
+    public List<CharacterSummary> byBook(@PathVariable UUID bookId) { return list(null, null, bookId, null, null, null, null, null, null); }
 }

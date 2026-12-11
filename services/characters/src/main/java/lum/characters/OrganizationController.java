@@ -31,7 +31,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/characters/organizations")
 public class OrganizationController {
 
-    static final List<String> ORG_TYPES = List.of("BUNGALOW", "FACTION", "ARMEE", "EQUIPE", "ALLIANCE", "FAMILLE", "INSTITUTION", "UNITE_MILITAIRE", "DIVINITE");
+    static final List<String> ORG_TYPES = List.of("BUNGALOW", "FACTION", "ARMEE", "EQUIPE", "ALLIANCE", "FAMILLE", "INSTITUTION", "UNITE_MILITAIRE", "DIVINITE",
+            "GUILDE", "ORDRE", "CLAN", "TRIBU", "ROYAUME", "GOUVERNEMENT", "ECOLE", "ENTREPRISE", "CULTE", "GROUPE", "CONSEIL");
     private static final Map<String, Col> COLS = Map.of(
             "name", Col.requiredText("name"), "description", Col.text("description"), "symbol", Col.text("symbol"), "orgType", Col.requiredText("org_type"));
 
@@ -72,7 +73,14 @@ public class OrganizationController {
     }
 
     @GetMapping("/types")
-    public List<String> types() { return ORG_TYPES; }
+    public List<String> types() {
+        UUID w = WorkspaceContext.require().workspaceId();
+        // Types proposés d'office, puis ceux que l'utilisateur a ajoutés
+        List<String> all = new java.util.ArrayList<>(ORG_TYPES);
+        for (String t : jdbc.sql("select distinct org_type from organizations where workspace_id = :w order by org_type").param("w", w).query(String.class).list())
+            if (!all.contains(t)) all.add(t);
+        return all;
+    }
 
     @GetMapping
     public List<Map<String, Object>> list(@RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId,
@@ -227,12 +235,15 @@ public class OrganizationController {
 
     private UUID dateId(UUID w, Object raw) {
         var d = DateJson.parse(raw);
-        return d == null ? null : dates.findOrCreate(w, d.year(), d.label(), d.ordinal());
+        return d == null ? null : dates.findOrCreate(w, d);
     }
 
+    /** Les types proposés d'office ne sont qu'une base : tout autre type (« Guilde », « Secte »…) est accepté. */
     private static String checkType(String t) {
-        if (t == null || !ORG_TYPES.contains(t)) throw ApiException.badRequest("Type d'organisation inconnu : " + t + " (attendu : " + String.join(", ", ORG_TYPES) + ")");
-        return t;
+        if (t == null || t.isBlank()) throw ApiException.badRequest("Le type d'organisation est obligatoire");
+        String v = t.strip();
+        if (v.length() > 60) throw ApiException.badRequest("Type d'organisation trop long (60 caractères maximum)");
+        return v;
     }
 
     /** Une organisation utilisée (membres, commandements, sous-organisations) ne peut pas être supprimée. */
@@ -242,6 +253,9 @@ public class OrganizationController {
     public void delete(@PathVariable UUID id) {
         UUID w = WorkspaceContext.requireWrite().workspaceId();
         row(w, id);
+        // Les personnages supprimés laissent des liens invisibles dans l'interface : ils ne doivent pas bloquer la suppression.
+        jdbc.sql("delete from organization_memberships where organization_id = :o and character_id in (select id from characters where deleted_at is not null)").param("o", id).update();
+        jdbc.sql("delete from command_positions where organization_id = :o and character_id in (select id from characters where deleted_at is not null)").param("o", id).update();
         long members = jdbc.sql("select count(*) from organization_memberships where organization_id = :o").param("o", id).query(Long.class).single();
         long commands = jdbc.sql("select count(*) from command_positions where organization_id = :o").param("o", id).query(Long.class).single();
         long children = jdbc.sql("select count(*) from organizations where parent_org_id = :o").param("o", id).query(Long.class).single();

@@ -41,7 +41,9 @@ class OrganizationApiTest extends ApiTestSupport {
 
         assertEquals(409, post(a, "/organizations", Map.of("name", "hermès", "orgType", "BUNGALOW")).status(), "même nom et même type");
         assertEquals(201, post(a, "/organizations", Map.of("name", "Hermès", "orgType", "DIVINITE")).status(), "même nom, autre type");
-        assertEquals(400, post(a, "/organizations", Map.of("name", "X", "orgType", "SECTE")).status(), "type inconnu");
+        assertEquals(201, post(a, "/organizations", Map.of("name", "X", "orgType", "Secte")).status(), "type libre accepté");
+        assertEquals(400, post(a, "/organizations", Map.of("name", "Y", "orgType", "  ")).status(), "type vide refusé");
+        assertTrue(get(a, "/organizations/types").text().contains("Secte"), "le type ajouté est reproposé");
         assertEquals(400, post(a, "/organizations", Map.of("orgType", "BUNGALOW")).status(), "nom obligatoire");
         assertEquals(400, post(a, "/organizations", Map.of("name", "  ")).status());
 
@@ -58,7 +60,7 @@ class OrganizationApiTest extends ApiTestSupport {
         assertNull(p.get("parentId"));
         assertNull(p.get("dissolved"));
         assertEquals(1990, ((Map<?, ?>) p.get("founded")).get("year"));
-        assertEquals(400, patch(a, "/organizations/" + id, Map.of("orgType", "SECTE")).status());
+        assertEquals(400, patch(a, "/organizations/" + id, Map.of("orgType", "")).status());
         assertEquals(400, patch(a, "/organizations/" + id, Map.of("id", UUID.randomUUID().toString())).status());
         assertEquals(404, patch(a, "/organizations/" + UUID.randomUUID(), Map.of("symbol", "x")).status());
         var types = get(a, "/organizations/types");
@@ -183,5 +185,16 @@ class OrganizationApiTest extends ApiTestSupport {
         assertEquals(403, as("READER", a, HttpMethod.DELETE, "/organizations/" + hermes, null).status());
         assertEquals(403, as("READER", a, HttpMethod.POST, "/" + c + "/commands", Map.of("function", "Chef")).status());
         assertEquals(403, as("READER", a, HttpMethod.PATCH, "/" + c + "/memberships/" + UUID.randomUUID(), Map.of("role", "x")).status());
+    }
+
+    @Test
+    void personnageSupprimeNeBloquePasLaSuppressionDeLOrganisation() {
+        var a = newAccount();
+        UUID c = post(a, "", Map.of("displayName", "Connor")).id();
+        assertEquals(201, post(a, "/" + c + "/memberships", Map.of("organization", "Hermès", "orgType", "DIVINITE", "relationKind", "PARENT")).status());
+        UUID org = UUID.fromString((String) get(a, "/organizations").list().get(0).get("id"));
+        assertEquals(409, delete(a, "/organizations/" + org).status(), "membre actif : refus");
+        assertEquals(204, delete(a, "/" + c).status());
+        assertEquals(204, delete(a, "/organizations/" + org).status(), "le lien du personnage supprimé ne bloque plus");
     }
 }

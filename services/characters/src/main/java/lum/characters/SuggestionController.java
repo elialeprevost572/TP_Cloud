@@ -36,6 +36,9 @@ public class SuggestionController {
         put("holdings-powers.masteryLevel", "character_powers", "mastery_level");
         put("holdings-powers.restrictions", "character_powers", "restrictions");
         put("relationships.kind", "relationships", "kind");
+        put("events.name", "events", "name");
+        put("snapshots.physicalState", "stat_snapshots", "physical_state");
+        put("snapshots.role", "stat_snapshots", "role_in_event");
         put("injuries.injuryType", "injuries", "injury_type"); put("injuries.location", "injuries", "location");
     }
 

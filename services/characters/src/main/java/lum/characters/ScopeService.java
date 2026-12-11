@@ -22,10 +22,14 @@ public class ScopeService {
     }
 
     /** @param asOfKey clé de date narrative (année × 10 000 + ordre) : limite aussi l'appartenance à l'organisation. */
-    public record Scope(UUID seriesId, UUID bookId, List<UUID> chapterIds, UUID organizationId, Integer asOfKey) {
+    public record Scope(UUID seriesId, UUID bookId, List<UUID> chapterIds, UUID organizationId, Integer asOfKey, Integer minImportance, Integer maxImportance) {
+        public Scope(UUID seriesId, UUID bookId, List<UUID> chapterIds, UUID organizationId, Integer asOfKey) {
+            this(seriesId, bookId, chapterIds, organizationId, asOfKey, null, null);
+        }
         public static Scope none() { return new Scope(null, null, null, null, null); }
         public boolean isEmpty() {
-            return seriesId == null && bookId == null && (chapterIds == null || chapterIds.isEmpty()) && organizationId == null;
+            return seriesId == null && bookId == null && (chapterIds == null || chapterIds.isEmpty()) && organizationId == null
+                    && minImportance == null && maxImportance == null;
         }
     }
 
@@ -55,6 +59,13 @@ public class ScopeService {
                     select m.character_id from organization_memberships m left join narrative_dates f on f.id = m.from_date_id
                     where m.workspace_id = :w and m.organization_id = :o and (cast(:k as int) is null or f.sort_key is null or f.sort_key <= :k)
                     """).param("w", w).param("o", s.organizationId()).param("k", s.asOfKey()).query(UUID.class).list()));
+        }
+        if (s.minImportance() != null || s.maxImportance() != null) {
+            // Importance dans l'histoire : de 0 (simple mention) à 5 (personnage central)
+            result = intersect(result, new HashSet<>(jdbc.sql("""
+                    select id from characters where workspace_id = :w and deleted_at is null
+                      and (cast(:mn as int) is null or importance >= :mn) and (cast(:mx as int) is null or importance <= :mx)
+                    """).param("w", w).param("mn", s.minImportance()).param("mx", s.maxImportance()).query(UUID.class).list()));
         }
         return result == null ? new HashSet<>() : result;
     }

@@ -5,7 +5,7 @@ import OrganizationForm from '../components/OrganizationForm'
 import { useApi } from '../hooks'
 import ScopeFilter from '../components/ScopeFilter'
 import { useScope } from '../scope'
-import { ORG_TYPE_LABEL, when, type Organization } from '../types'
+import { orgTypeLabel, when, type Organization } from '../types'
 
 /** Registre des organisations : une organisation existe une seule fois et reçoit des membres dans le temps. */
 export default function Organizations() {
@@ -30,7 +30,7 @@ export default function Organizations() {
       {creating && <OrganizationForm organizations={sc.organizations} onCancel={() => setCreating(false)} onSave={async (b) => { await post('/api/characters/organizations', b); setCreating(false); void list.reload() }} />}
       {[...byType.entries()].map(([type, orgs]) => (
         <section key={type} className="card">
-          <h2 className="mb-2 font-semibold">{ORG_TYPE_LABEL[type] ?? type}</h2>
+          <h2 className="mb-2 font-semibold">{orgTypeLabel(type)}</h2>
           <table className="w-full text-sm">
             <thead className="text-left text-stone-500"><tr><th>Nom</th><th>Parente</th><th>Création</th><th>Membres</th></tr></thead>
             <tbody>{orgs.map((o) => (

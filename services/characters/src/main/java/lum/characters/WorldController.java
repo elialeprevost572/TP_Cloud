@@ -53,7 +53,7 @@ public class WorldController {
 
     private UUID date(UUID w, Object raw) {
         D d = DateJson.parse(raw);
-        return d == null ? null : dates.findOrCreate(w, d.year(), d.label(), d.ordinal());
+        return d == null ? null : dates.findOrCreate(w, d);
     }
 
     // ---- Lieux
@@ -143,6 +143,7 @@ public class WorldController {
     @Transactional
     public void deletePlace(@PathVariable UUID id) {
         UUID w = WorkspaceContext.requireWrite().workspaceId();
+        jdbc.sql("delete from character_places where place_id = :i and character_id in (select id from characters where deleted_at is not null)").param("i", id).update();
         try {
             if (jdbc.sql("delete from places where id = :i and workspace_id = :w").param("i", id).param("w", w).update() == 0) throw ApiException.notFound("Lieu");
         } catch (DataIntegrityViolationException e) {

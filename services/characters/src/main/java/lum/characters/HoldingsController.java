@@ -189,6 +189,6 @@ public class HoldingsController {
 
     private UUID dateId(UUID w, Object raw) {
         D d = DateJson.parse(raw);
-        return d == null ? null : dates.findOrCreate(w, d.year(), d.label(), d.ordinal());
+        return d == null ? null : dates.findOrCreate(w, d);
     }
 }

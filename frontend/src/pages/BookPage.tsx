@@ -3,9 +3,11 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError, api, del, patch, post, put, get } from '../api'
 import { useApi } from '../hooks'
 import {
-  MOMENTS, WRITING_STATUSES, narrativeFrom, narrativeParts,
+  WRITING_STATUSES,
   type Book, type ChapterDetail, type ChapterSummary, type CharacterSummary, type Part, type Series,
 } from '../types'
+import DateInput, { type DateValue } from '../components/DateInput'
+import { momentOfNarrative, resolveNarrative } from '../moments'
 import AnalysisBadge from '../components/AnalysisBadge'
 import EditForm from '../components/EditForm'
 import FilesImport from '../components/FilesImport'
@@ -174,7 +176,9 @@ function ChapterRow({ c, parts, editing, onEdit, onCancel, onMove, onText, onSav
   onEdit: () => void; onCancel: () => void; onMove: (dir: -1 | 1) => void; onText: () => void
   onSave: (changes: Record<string, unknown>) => Promise<void>; onDelete: () => void
 }) {
-  const np = narrativeParts(c.narrativeSortKey)
+  const year = c.narrativeSortKey ? String(Math.floor(c.narrativeSortKey / 10000)) : ''
+  const [narr, setNarr] = useState<DateValue>({ year, moment: momentOfNarrative(c.narrativeLabel, year) })
+  const [narrError, setNarrError] = useState<string | null>(null)
   return (
     <li className="space-y-2 p-3">
       <div className="flex items-center justify-between gap-3">
@@ -194,26 +198,31 @@ function ChapterRow({ c, parts, editing, onEdit, onCancel, onMove, onText, onSav
         </div>
       </div>
       {editing && (
-        <EditForm onCancel={onCancel}
-          initial={{ title: c.title, displayNumber: c.displayNumber, partId: c.partId, writingStatus: c.writingStatus ?? 'BROUILLON', narrativeYear: np.year, narrativeMoment: np.moment }}
-          onSave={async (changes) => {
-            const { narrativeYear, narrativeMoment, ...rest } = changes
-            const body: Record<string, unknown> = { ...rest }
-            if ('narrativeYear' in changes || 'narrativeMoment' in changes) {
-              const year = 'narrativeYear' in changes ? narrativeYear : np.year
-              const n = narrativeFrom(year as string | number | null, (narrativeMoment as string) ?? np.moment)
-              body.narrativeLabel = n.label
-              body.narrativeSortKey = n.key
-            }
-            await onSave(body)
-          }}
-          fields={[
-            { key: 'title', label: 'Titre', required: true }, { key: 'displayNumber', label: 'Numéro affiché' },
-            { key: 'partId', label: 'Partie', type: 'select', options: parts.map((p) => ({ value: p.id, label: p.title })) },
-            { key: 'writingStatus', label: 'Statut de rédaction', type: 'select', required: true, options: WRITING_STATUSES },
-            { key: 'narrativeYear', label: 'Année narrative', type: 'number' },
-            { key: 'narrativeMoment', label: 'Moment', type: 'select', required: true, options: MOMENTS.map((m) => ({ value: String(m.ordinal), label: m.label })) },
-          ]} />
+        <div className="space-y-3">
+          <EditForm onCancel={onCancel}
+            initial={{ title: c.title, displayNumber: c.displayNumber, partId: c.partId, writingStatus: c.writingStatus ?? 'BROUILLON' }}
+            onSave={async (changes) => { await onSave({ ...changes }) }}
+            fields={[
+              { key: 'title', label: 'Titre', required: true }, { key: 'displayNumber', label: 'Numéro affiché' },
+              { key: 'partId', label: 'Partie', type: 'select', options: parts.map((p) => ({ value: p.id, label: p.title })) },
+              { key: 'writingStatus', label: 'Statut de rédaction', type: 'select', required: true, options: WRITING_STATUSES },
+            ]} />
+          <div className="card space-y-2">
+            <h4 className="text-sm font-semibold">Date narrative du chapitre</h4>
+            <DateInput value={narr} onChange={setNarr} label="Année narrative" />
+            <div className="flex items-center gap-3">
+              <button className="btn-ghost" onClick={async () => {
+                setNarrError(null)
+                try {
+                  const n = await resolveNarrative(narr.year, narr.moment, narr.placeAfter, narr.atStart)
+                  await onSave({ narrativeLabel: n.label, narrativeSortKey: n.key })
+                } catch (e) { setNarrError((e as Error).message) }
+              }}>Enregistrer la date</button>
+              {narrError && <span className="text-sm text-red-600">{narrError}</span>}
+            </div>
+            <p className="text-xs text-stone-500">Cette date situe le chapitre dans le temps : elle sert à étudier rangs, statistiques et événements tome par tome.</p>
+          </div>
+        </div>
       )}
     </li>
   )
@@ -245,8 +254,7 @@ function ChapterEditor({ book, parts, chapters, initialTarget, onDone, onPartsCh
   const [partId, setPartId] = useState('')
   const [number, setNumber] = useState('')
   const [title, setTitle] = useState('')
-  const [year, setYear] = useState('')
-  const [moment, setMoment] = useState('9999')
+  const [narr, setNarr] = useState<DateValue>({ year: '', moment: '' })
   const [text, setText] = useState('')
   const [filename, setFilename] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -278,8 +286,8 @@ function ChapterEditor({ book, parts, chapters, initialTarget, onDone, onPartsCh
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
-    const n = narrativeFrom(year, moment)
     try {
+      const n = await resolveNarrative(narr.year, narr.moment, narr.placeAfter, narr.atStart)
       await post('/api/catalog/chapters/import', {
         bookId: book.id, chapterId: target || null, partId: partId || null, displayNumber: number || null, title, text, filename,
         narrativeLabel: n.label, narrativeSortKey: n.key,
@@ -326,11 +334,7 @@ function ChapterEditor({ book, parts, chapters, initialTarget, onDone, onPartsCh
       )}
       <div><label className="label">Titre</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} required /></div>
       {!target && (
-        <div className="flex gap-2">
-          <div className="w-28"><label className="label">Année narrative</label><input className="input" type="number" value={year} onChange={(e) => setYear(e.target.value)} placeholder="2007" /></div>
-          <div className="flex-1"><label className="label">Moment</label>
-            <select className="input" value={moment} onChange={(e) => setMoment(e.target.value)}>{MOMENTS.map((m) => <option key={m.ordinal} value={m.ordinal}>{m.label}</option>)}</select></div>
-        </div>
+        <div className="md:col-span-2"><DateInput value={narr} onChange={setNarr} label="Année narrative" /></div>
       )}
       <div className="md:col-span-2">
         <label className="label">Texte (saisie directe) ou fichier .txt / .md</label>

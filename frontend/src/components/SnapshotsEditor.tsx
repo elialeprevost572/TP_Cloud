@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { del, patch, post } from '../api'
 import { useApi } from '../hooks'
 import { STATUS_LABEL, VALIDATION_STATUSES, when, type Rank, type Snapshot, type Stats } from '../types'
+import SuggestInput from './SuggestInput'
 import DateInput, { dateToValue, emptyDate, valueToDate, type DateValue } from './DateInput'
 
 /** Saisie et correction des relevés statistiques (FOR, VIT, TEC, POU, END). Une case vide = valeur inconnue, jamais 0. */
@@ -100,9 +101,9 @@ function SnapshotForm({ initial, indicators, ranks, onSave, onCancel }: {
         <select className="input" value={rank} onChange={(e) => setRank(e.target.value)}><option value="">—</option>{ranks.map((r) => <option key={r.id} value={r.code}>{r.code}</option>)}</select></div>
       <div><label className="label">Validation</label>
         <select className="input" value={status} onChange={(e) => setStatus(e.target.value)}>{VALIDATION_STATUSES.map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}</select></div>
-      <div><label className="label">État physique</label><input className="input" value={state} onChange={(e) => setState(e.target.value)} /></div>
-      <div><label className="label">Rôle dans l’événement</label><input className="input" value={role} onChange={(e) => setRole(e.target.value)} /></div>
-      <div className="md:col-span-2"><label className="label">Événement associé</label><input className="input" value={event} onChange={(e) => setEvent(e.target.value)} placeholder="Bataille de Manhattan" /></div>
+      <div><label className="label">État physique</label><SuggestInput suggest="snapshots.physicalState" value={state} onChange={setState} /></div>
+      <div><label className="label">Rôle dans l’événement</label><SuggestInput suggest="snapshots.role" value={role} onChange={setRole} /></div>
+      <div className="md:col-span-2"><label className="label">Événement associé</label><SuggestInput suggest="events.name" value={event} onChange={setEvent} placeholder="Nom de l’événement (les événements déjà saisis sont proposés)" /></div>
       <div className="md:col-span-2"><label className="label">Commentaire</label><input className="input" value={comment} onChange={(e) => setComment(e.target.value)} /></div>
       <div className="flex gap-2 md:col-span-2"><button className="btn">{initial ? 'Enregistrer' : 'Ajouter le relevé'}</button><button type="button" className="btn-ghost" onClick={onCancel}>Annuler</button></div>
     </form>

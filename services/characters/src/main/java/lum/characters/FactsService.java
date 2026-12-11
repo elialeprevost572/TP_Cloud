@@ -47,7 +47,7 @@ public class FactsService {
     }
 
     private UUID date(UUID ws, D d) {
-        return d == null ? null : dates.findOrCreate(ws, d.year(), d.label(), d.ordinal());
+        return d == null ? null : dates.findOrCreate(ws, d);
     }
 
     public UUID organization(UUID ws, String name, String type) {
@@ -285,7 +285,9 @@ public class FactsService {
         if (!(raw instanceof Map<?, ?> m) || !(m.get("year") instanceof Number y)) throw ApiException.badRequest("Une date doit contenir une année");
         Object label = m.get("label");
         Object ord = m.get("ordinal");
-        return new D(y.intValue(), label == null ? null : label.toString(), ord instanceof Number n ? n.intValue() : null);
+        Object after = m.get("placeAfter");
+        return new D(y.intValue(), label == null ? null : label.toString(), ord instanceof Number n ? n.intValue() : null,
+                after == null ? null : after.toString(), Boolean.TRUE.equals(m.get("atStart")));
     }
 
     public List<Map<String, Object>> rankEntries(UUID ws, UUID cid) {

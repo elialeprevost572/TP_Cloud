@@ -1,13 +1,14 @@
-import { MOMENTS } from '../types'
+import { IMPORTANCE_LABELS } from '../types'
+import MomentSelect from './MomentSelect'
 import type { useScope } from '../scope'
 
 type S = ReturnType<typeof useScope>
 
 /** Filtres hiérarchiques et facultatifs : série, tome, partie, chapitre, organisation, date. Vide = pas de filtre. */
-export default function ScopeFilter({ s, show = {} }: { s: S; show?: { organization?: boolean; date?: boolean; reader?: boolean } }) {
+export default function ScopeFilter({ s, show = {} }: { s: S; show?: { organization?: boolean; date?: boolean; reader?: boolean; importance?: boolean } }) {
   const { scope, change } = s
-  const { organization = true, date = true, reader = false } = show
-  const active = scope.seriesId || scope.bookId || scope.partId || scope.chapterId || scope.organizationId || scope.year
+  const { organization = true, date = true, reader = false, importance = true } = show
+  const active = scope.seriesId || scope.bookId || scope.partId || scope.chapterId || scope.organizationId || scope.year || scope.minImportance || scope.maxImportance
   return (
     <div className="card grid gap-3 md:grid-cols-4">
       <div><label className="label">Série</label>
@@ -27,11 +28,21 @@ export default function ScopeFilter({ s, show = {} }: { s: S; show?: { organizat
           <select className="input" value={scope.organizationId} onChange={(e) => change({ organizationId: e.target.value })}>
             <option value="">Toutes</option>{s.organizations.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></div>
       )}
+      {importance && (
+        <>
+          <div><label className="label">Importance : de</label>
+            <select className="input" value={scope.minImportance} onChange={(e) => change({ minImportance: e.target.value })}>
+              <option value="">Aucun minimum</option>{IMPORTANCE_LABELS.map((l, i) => <option key={i} value={i}>{i} — {l}</option>)}</select></div>
+          <div><label className="label">Importance : jusqu’à</label>
+            <select className="input" value={scope.maxImportance} onChange={(e) => change({ maxImportance: e.target.value })}>
+              <option value="">Aucun maximum</option>{IMPORTANCE_LABELS.map((l, i) => <option key={i} value={i}>{i} — {l}</option>)}</select></div>
+        </>
+      )}
       {date && (
         <>
           <div><label className="label">Année</label><input className="input" type="number" placeholder="toutes" value={scope.year} onChange={(e) => change({ year: e.target.value })} /></div>
           <div><label className="label">Moment</label>
-            <select className="input" value={scope.moment} disabled={!scope.year} onChange={(e) => change({ moment: e.target.value })}>{MOMENTS.map((m) => <option key={m.ordinal} value={m.ordinal}>{m.label}</option>)}</select></div>
+            <MomentSelect year={scope.year} value={scope.moment} disabled={!scope.year} onChange={(v) => change({ moment: v })} /></div>
         </>
       )}
       <div className="flex items-end gap-3">

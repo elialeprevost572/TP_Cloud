@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useApi } from '../hooks'
 import { api } from '../api'
-import type { CharacterSummary } from '../types'
+import { IMPORTANCE_LABELS, type CharacterSummary } from '../types'
 import ScopeFilter from '../components/ScopeFilter'
 import { useScope } from '../scope'
 
@@ -12,7 +12,7 @@ const strip = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toUpperCa
 export default function Characters() {
   const [q, setQ] = useState('')
   const sc = useScope()
-  const [sort, setSort] = useState<'first' | 'last'>('first')
+  const [sort, setSort] = useState<'first' | 'last' | 'importance'>('first')
   const [view, setView] = useState<'list' | 'table' | 'cards'>('list')
   const params = sc.params()
   if (q) params.set('q', q)
@@ -28,13 +28,14 @@ export default function Characters() {
   const list = useApi<CharacterSummary[]>(`/api/characters?${params}`)
 
   const sorted = useMemo(() => {
-    const key = (c: CharacterSummary) => strip(sort === 'first' ? c.displayName : (c.displayName.split(' ').slice(1).join(' ') || c.displayName))
-    return [...(list.data ?? [])].sort((a, b) => key(a).localeCompare(key(b)))
+    const key = (c: CharacterSummary) => strip(sort === 'last' ? (c.displayName.split(' ').slice(1).join(' ') || c.displayName) : c.displayName)
+    // Par importance : les rôles les plus importants d'abord, puis l'ordre alphabétique
+    return [...(list.data ?? [])].sort((a, b) => (sort === 'importance' ? b.importance - a.importance : 0) || key(a).localeCompare(key(b)))
   }, [list.data, sort])
   const byLetter = useMemo(() => {
     const m = new Map<string, CharacterSummary[]>()
     for (const c of sorted) {
-      const l = strip(sort === 'first' ? c.displayName : (c.displayName.split(' ').slice(1).join(' ') || c.displayName))[0] ?? '#'
+      const l = sort === 'importance' ? (IMPORTANCE_LABELS[c.importance] ?? String(c.importance)) : strip(sort === 'first' ? c.displayName : (c.displayName.split(' ').slice(1).join(' ') || c.displayName))[0] ?? '#'
       if (!m.has(l)) m.set(l, [])
       m.get(l)!.push(c)
     }
@@ -54,10 +55,10 @@ export default function Characters() {
       <ScopeFilter s={sc} show={{ reader: true }} />
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-60 flex-1"><label className="label">Recherche (nom, prénom, alias, sans accents)</label><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="amelie, alatir, will…" /></div>
-        <div><label className="label">Tri</label><select className="input" value={sort} onChange={(e) => setSort(e.target.value as 'first' | 'last')}><option value="first">Par prénom</option><option value="last">Par nom</option></select></div>
+        <div><label className="label">Tri</label><select className="input" value={sort} onChange={(e) => setSort(e.target.value as 'first' | 'last' | 'importance')}><option value="first">Par prénom</option><option value="last">Par nom</option><option value="importance">Par importance</option></select></div>
         <div><label className="label">Affichage</label><select className="input" value={view} onChange={(e) => setView(e.target.value as typeof view)}><option value="list">Liste</option><option value="table">Tableau</option><option value="cards">Fiches</option></select></div>
       </div>
-      <nav className="flex flex-wrap gap-1">
+      <nav className={`flex flex-wrap gap-1 ${sort === 'importance' ? 'hidden' : ''}`}>
         {LETTERS.map((l) => (
           <a key={l} href={`#lettre-${l}`} className={`w-7 rounded py-1 text-center text-sm ${byLetter.has(l) ? 'bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300' : 'text-stone-300 dark:text-stone-700'}`}>{l}</a>
         ))}
@@ -76,7 +77,7 @@ export default function Characters() {
       ) : (
         [...byLetter.entries()].map(([l, items]) => (
           <section key={l} id={`lettre-${l}`}>
-            <h2 className="mb-2 border-b border-stone-200 text-lg font-semibold dark:border-stone-800">{l} — Personnages</h2>
+            <h2 className="mb-2 border-b border-stone-200 text-lg font-semibold dark:border-stone-800">{sort === 'importance' ? `${l} (${items.length})` : `${l} — Personnages`}</h2>
             {view === 'list' ? (
               <ul className="columns-2 md:columns-3">{items.map((c) => <li key={c.id}><Link className="text-indigo-700 underline dark:text-indigo-300" to={`/characters/${c.id}`}>{c.displayName}</Link></li>)}</ul>
             ) : (

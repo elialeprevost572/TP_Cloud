@@ -3,8 +3,8 @@ import { useApi } from './hooks'
 import type { Book, ChapterSummary, Organization, Part, Series } from './types'
 
 /** Périmètre de consultation : tous les filtres sont facultatifs et se cumulent (série → tome → partie → chapitre, organisation, date). */
-export type Scope = { seriesId: string; bookId: string; partId: string; chapterId: string; organizationId: string; year: string; moment: string; reader: boolean }
-export const emptyScope: Scope = { seriesId: '', bookId: '', partId: '', chapterId: '', organizationId: '', year: '', moment: '9999', reader: false }
+export type Scope = { seriesId: string; bookId: string; partId: string; chapterId: string; organizationId: string; year: string; moment: string; reader: boolean; minImportance: string; maxImportance: string }
+export const emptyScope: Scope = { seriesId: '', bookId: '', partId: '', chapterId: '', organizationId: '', year: '', moment: '9999', reader: false, minImportance: '', maxImportance: '' }
 
 /** Charge les listes nécessaires aux filtres et construit les paramètres d'URL des API. */
 export function useScope(initial: Partial<Scope> = {}) {
@@ -36,6 +36,8 @@ export function useScope(initial: Partial<Scope> = {}) {
     if (scope.partId && !scope.chapterId && ids.length === 0) ids.push('00000000-0000-0000-0000-000000000000')   // partie vide : aucun résultat
     if (ids.length) p.set('chapterIds', ids.join(','))
     if (scope.organizationId) p.set('organizationId', scope.organizationId)
+    if (scope.minImportance) p.set('minImportance', scope.minImportance)
+    if (scope.maxImportance) p.set('maxImportance', scope.maxImportance)
     if (scope.year) {
       p.set('view_mode', scope.reader ? 'reader' : 'chronological')
       p.set('as_of', scope.year)
