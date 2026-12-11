@@ -3,16 +3,24 @@ package lum.catalog;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lum.common.ApiException;
+import lum.common.Patches;
+import lum.common.Patches.Col;
 import lum.common.WorkspaceContext;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -42,6 +50,41 @@ public class LibraryController {
 
     public LibraryController(JdbcClient jdbc) { this.jdbc = jdbc; }
 
+    record OrderReq(List<UUID> ids) {}
+
+    // Champs modifiables (clé JSON → colonne). Un champ absent n'est pas touché ; un champ à null remet la colonne à NULL.
+    private static final Map<String, Col> UNIVERSE_COLS = Map.of(
+            "name", Col.requiredText("name"), "description", Col.text("description"), "genre", Col.text("genre"));
+    private static final Map<String, Col> SERIES_COLS = Map.of(
+            "title", Col.requiredText("title"), "description", Col.text("description"), "genre", Col.text("genre"),
+            "synopsis", Col.text("synopsis"), "writingStatus", Col.requiredText("writing_status"), "universeId", Col.uuid("universe_id"));
+    private static final Map<String, Col> BOOK_COLS = Map.of(
+            "title", Col.requiredText("title"), "subtitle", Col.text("subtitle"), "synopsis", Col.text("synopsis"),
+            "volumeNumber", Col.integer("volume_number"), "readingOrder", Col.requiredInteger("reading_order"),
+            "writingStatus", Col.requiredText("writing_status"), "seriesId", Col.uuid("series_id"), "universeId", Col.uuid("universe_id"));
+    private static final Map<String, Col> PART_COLS = Map.of(
+            "title", Col.requiredText("title"), "description", Col.text("description"), "number", Col.integer("number"),
+            "position", Col.requiredInteger("position"), "parentPartId", Col.uuid("parent_part_id"));
+    private static final Map<String, Col> CHAPTER_COLS = Map.of(
+            "title", Col.requiredText("title"), "displayNumber", Col.text("display_number"), "narrativeLabel", Col.text("narrative_label"),
+            "narrativeSortKey", Col.integer("narrative_sort_key"), "povCharacterId", Col.uuid("pov_character_id"),
+            "summary", Col.text("summary"), "position", Col.requiredInteger("position"), "partId", Col.uuid("part_id"),
+            "writingStatus", Col.requiredText("writing_status"));
+
+    private long count(String sql, Object... named) {
+        var spec = jdbc.sql(sql);
+        for (int i = 0; i < named.length; i += 2) spec.param((String) named[i], named[i + 1]);
+        return spec.query(Long.class).single();
+    }
+
+    /** Suppression logique : la ligne reste en base (historique), elle disparaît de l'interface. */
+    private void softDelete(String table, UUID id, UUID workspace, String what) {
+        if (jdbc.sql("update " + table + " set deleted_at = now() where id = :i and workspace_id = :w and deleted_at is null")
+                .param("i", id).param("w", workspace).update() == 0) throw ApiException.notFound(what);
+    }
+
+    private static ApiException conflict(String message) { return new ApiException(HttpStatus.CONFLICT, message); }
+
     // ---- Univers
     @GetMapping("/universes")
     public List<Universe> universes() {
@@ -65,6 +108,27 @@ public class LibraryController {
         UUID w = WorkspaceContext.require().workspaceId();
         return jdbc.sql("select id, name, description, genre, status from universes where id = :i and workspace_id = :w and deleted_at is null")
                 .param("i", id).param("w", w).query(Universe.class).optional().orElseThrow(() -> ApiException.notFound("Univers"));
+    }
+
+    @PatchMapping("/universes/{id}")
+    public Universe patchUniverse(@PathVariable UUID id, @RequestBody Map<String, Object> body) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        var values = Patches.parse(body, UNIVERSE_COLS);
+        if (!Patches.apply(jdbc, "universes", true, id, w, values, UNIVERSE_COLS)) throw ApiException.notFound("Univers");
+        return universe(id);
+    }
+
+    @DeleteMapping("/universes/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void deleteUniverse(@PathVariable UUID id) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        universe(id);
+        long series = count("select count(*) from series where universe_id = :i and deleted_at is null", "i", id);
+        long books = count("select count(*) from books where universe_id = :i and deleted_at is null", "i", id);
+        if (series + books > 0)
+            throw conflict("Cet univers contient " + series + " série(s) et " + books + " livre(s) : supprimez-les ou déplacez-les d'abord.");
+        softDelete("universes", id, w, "Univers");
     }
 
     // ---- Séries
@@ -94,6 +158,32 @@ public class LibraryController {
         UUID w = WorkspaceContext.require().workspaceId();
         return jdbc.sql("select id, universe_id, title, description, genre, synopsis, writing_status from series where id = :i and workspace_id = :w and deleted_at is null")
                 .param("i", id).param("w", w).query(Series.class).optional().orElseThrow(() -> ApiException.notFound("Série"));
+    }
+
+    @PatchMapping("/series/{id}")
+    @Transactional
+    public Series patchSeries(@PathVariable UUID id, @RequestBody Map<String, Object> body) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        var values = Patches.parse(body, SERIES_COLS);
+        Patches.checkWritingStatus(values);
+        if (values.get("universeId") != null) universe((UUID) values.get("universeId"));
+        if (!Patches.apply(jdbc, "series", true, id, w, values, SERIES_COLS)) throw ApiException.notFound("Série");
+        // Les livres d'une série appartiennent toujours à l'univers de leur série.
+        if (values.containsKey("universeId"))
+            jdbc.sql("update books set universe_id = :u where series_id = :s and workspace_id = :w")
+                    .param("u", values.get("universeId")).param("s", id).param("w", w).update();
+        return series(id);
+    }
+
+    @DeleteMapping("/series/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void deleteSeries(@PathVariable UUID id) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        series(id);
+        long books = count("select count(*) from books where series_id = :i and deleted_at is null", "i", id);
+        if (books > 0) throw conflict("Cette série contient " + books + " livre(s) : supprimez-les ou sortez-les de la série d'abord.");
+        softDelete("series", id, w, "Série");
     }
 
     @GetMapping("/series/{id}/books")
@@ -143,6 +233,38 @@ public class LibraryController {
                 .param("i", id).param("w", w).query(Book.class).optional().orElseThrow(() -> ApiException.notFound("Livre"));
     }
 
+    @PatchMapping("/books/{id}")
+    @Transactional
+    public Book patchBook(@PathVariable UUID id, @RequestBody Map<String, Object> body) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        var values = Patches.parse(body, BOOK_COLS);
+        Patches.checkWritingStatus(values);
+        if (values.get("seriesId") != null) {
+            // Un livre rangé dans une série appartient à l'univers de cette série.
+            values.put("universeId", series((UUID) values.get("seriesId")).universeId());
+        } else if (values.get("universeId") != null) {
+            universe((UUID) values.get("universeId"));
+        }
+        if (!Patches.apply(jdbc, "books", true, id, w, values, BOOK_COLS)) throw ApiException.notFound("Livre");
+        return book(id);
+    }
+
+    /** Sans cascade, refuse de supprimer un livre qui contient des parties ou des chapitres. */
+    @DeleteMapping("/books/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void deleteBook(@PathVariable UUID id, @RequestParam(defaultValue = "false") boolean cascade) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        book(id);
+        long chapters = count("select count(*) from chapters where book_id = :i and deleted_at is null", "i", id);
+        long parts = count("select count(*) from parts where book_id = :i and deleted_at is null", "i", id);
+        if (!cascade && chapters + parts > 0)
+            throw conflict("Ce livre contient " + parts + " partie(s) et " + chapters + " chapitre(s).");
+        jdbc.sql("update chapters set deleted_at = now() where book_id = :i and deleted_at is null").param("i", id).update();
+        jdbc.sql("update parts set deleted_at = now() where book_id = :i and deleted_at is null").param("i", id).update();
+        softDelete("books", id, w, "Livre");
+    }
+
     // ---- Parties
     @GetMapping("/books/{id}/parts")
     public List<Part> parts(@PathVariable UUID id) {
@@ -164,6 +286,72 @@ public class LibraryController {
         return new Part(pid, id, r.parentPartId(), r.number(), r.title(), r.description(), pos);
     }
 
+    private Part part(UUID bookId, UUID partId) {
+        return jdbc.sql("select id, book_id, parent_part_id, number, title, description, position from parts where id = :p and book_id = :b and deleted_at is null")
+                .param("p", partId).param("b", bookId).query(Part.class).optional().orElseThrow(() -> ApiException.notFound("Partie"));
+    }
+
+    @PatchMapping("/books/{id}/parts/{partId}")
+    @Transactional
+    public Part patchPart(@PathVariable UUID id, @PathVariable UUID partId, @RequestBody Map<String, Object> body) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        book(id);
+        part(id, partId);
+        var values = Patches.parse(body, PART_COLS);
+        UUID parent = (UUID) values.get("parentPartId");
+        if (parent != null) {
+            part(id, parent);
+            // Une partie ne peut pas devenir sa propre sous-partie, directement ou par un ancêtre.
+            for (UUID cur = parent; cur != null; ) {
+                if (cur.equals(partId)) throw ApiException.badRequest("Une partie ne peut pas être placée dans l'une de ses sous-parties");
+                cur = jdbc.sql("select parent_part_id from parts where id = :i").param("i", cur).query(UUID.class).optional().orElse(null);
+            }
+        }
+        if (!Patches.apply(jdbc, "parts", false, partId, w, values, PART_COLS)) throw ApiException.notFound("Partie");
+        return part(id, partId);
+    }
+
+    /** Les chapitres de la partie passent « sans partie » et ses sous-parties remontent d'un niveau : rien n'est perdu. */
+    @DeleteMapping("/books/{id}/parts/{partId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void deletePart(@PathVariable UUID id, @PathVariable UUID partId) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        book(id);
+        Part p = part(id, partId);
+        jdbc.sql("update chapters set part_id = null where part_id = :p").param("p", partId).update();
+        jdbc.sql("update parts set parent_part_id = :pp where parent_part_id = :p").param("pp", p.parentPartId()).param("p", partId).update();
+        softDelete("parts", partId, w, "Partie");
+    }
+
+    /** Réordonne toutes les parties du livre : la liste doit contenir exactement les parties actuelles. Les identifiants ne changent pas. */
+    @PutMapping("/books/{id}/parts/order")
+    @Transactional
+    public List<Part> orderParts(@PathVariable UUID id, @RequestBody OrderReq r) {
+        WorkspaceContext.requireWrite();
+        book(id);
+        reorder("parts", id, r.ids());
+        return parts(id);
+    }
+
+    @PutMapping("/books/{id}/chapters/order")
+    @Transactional
+    public List<ChapterSummary> orderChapters(@PathVariable UUID id, @RequestBody OrderReq r) {
+        WorkspaceContext.requireWrite();
+        book(id);
+        reorder("chapters", id, r.ids());
+        return chapters(id);
+    }
+
+    private void reorder(String table, UUID bookId, List<UUID> ids) {
+        Set<UUID> current = new HashSet<>(jdbc.sql("select id from " + table + " where book_id = :b and deleted_at is null")
+                .param("b", bookId).query(UUID.class).list());
+        if (ids == null || ids.size() != current.size() || !current.equals(new HashSet<>(ids)))
+            throw ApiException.badRequest("La liste doit contenir exactement les éléments actuels du livre, sans doublon");
+        for (int i = 0; i < ids.size(); i++)
+            jdbc.sql("update " + table + " set position = :p where id = :i").param("p", i + 1).param("i", ids.get(i)).update();
+    }
+
     // ---- Chapitres (liste, édition des métadonnées)
     @GetMapping("/books/{id}/chapters")
     public List<ChapterSummary> chapters(@PathVariable UUID id) {
@@ -179,40 +367,46 @@ public class LibraryController {
             from chapters c left join parts p on p.id = c.part_id left join chapter_versions v on v.id = c.current_version_id
             """;
 
-    record ChapterPatch(String title, String displayNumber, String narrativeLabel, Integer narrativeSortKey,
-                        UUID povCharacterId, String summary, Integer position) {}
-
     /** Renommer, déplacer ou renuméroter un chapitre ne change jamais son identifiant. */
     @PatchMapping("/chapters/{id}")
-    public ChapterSummary patchChapter(@PathVariable UUID id, @RequestBody ChapterPatch p) {
+    @Transactional
+    public ChapterSummary patchChapter(@PathVariable UUID id, @RequestBody Map<String, Object> body) {
         UUID w = WorkspaceContext.requireWrite().workspaceId();
-        int n = jdbc.sql("""
-                update chapters set title = coalesce(:t, title), display_number = coalesce(:d, display_number),
-                  narrative_label = coalesce(:nl, narrative_label), narrative_sort_key = coalesce(:nk, narrative_sort_key),
-                  pov_character_id = coalesce(:pov, pov_character_id), summary = coalesce(:s, summary),
-                  position = coalesce(:pos, position), updated_at = now()
-                where id = :i and workspace_id = :w and deleted_at is null
-                """).param("t", p.title()).param("d", p.displayNumber()).param("nl", p.narrativeLabel())
-                .param("nk", p.narrativeSortKey()).param("pov", p.povCharacterId()).param("s", p.summary())
-                .param("pos", p.position()).param("i", id).param("w", w).update();
-        if (n == 0) throw ApiException.notFound("Chapitre");
+        var values = Patches.parse(body, CHAPTER_COLS);
+        Patches.checkWritingStatus(values);
+        UUID bookId = jdbc.sql("select book_id from chapters where id = :i and workspace_id = :w and deleted_at is null")
+                .param("i", id).param("w", w).query(UUID.class).optional().orElseThrow(() -> ApiException.notFound("Chapitre"));
+        if (values.get("partId") != null) part(bookId, (UUID) values.get("partId"));
+        if (!Patches.apply(jdbc, "chapters", true, id, w, values, CHAPTER_COLS)) throw ApiException.notFound("Chapitre");
         return jdbc.sql(CHAPTER_SELECT + " where c.id = :i").param("i", id).query(ChapterSummary.class).single();
+    }
+
+    /** Suppression logique : les versions restent en base. */
+    @DeleteMapping("/chapters/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteChapter(@PathVariable UUID id) {
+        softDelete("chapters", id, WorkspaceContext.requireWrite().workspaceId(), "Chapitre");
     }
 
     record SearchHit(UUID chapterId, UUID bookId, String chapterTitle, int blockPosition, String excerpt) {}
 
     /** Recherche plein texte (PostgreSQL FTS) dans les versions courantes des manuscrits. */
     @GetMapping("/search/manuscripts")
-    public List<SearchHit> search(@RequestParam String q) {
+    public List<SearchHit> search(@RequestParam String q, @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId,
+                                  @RequestParam(required = false) UUID partId, @RequestParam(required = false) UUID chapterId) {
         UUID w = WorkspaceContext.require().workspaceId();
         return jdbc.sql("""
                 select c.id as chapter_id, c.book_id, c.title as chapter_title, b.position as block_position,
                        ts_headline('french', b.text, plainto_tsquery('french', :q), 'MaxWords=30,MinWords=10') as excerpt
                 from chapter_blocks b join chapters c on c.current_version_id = b.version_id
                 where c.workspace_id = :w and c.deleted_at is null
+                  and (cast(:s as uuid) is null or c.book_id in (select id from books where series_id = :s))
+                  and (cast(:bk as uuid) is null or c.book_id = :bk)
+                  and (cast(:pt as uuid) is null or c.part_id = :pt or c.part_id in (select id from parts where parent_part_id = :pt))
+                  and (cast(:ch as uuid) is null or c.id = :ch)
                   and to_tsvector('french', b.text) @@ plainto_tsquery('french', :q)
                 order by c.book_id, c.position, b.position limit 100
-                """).param("q", q).param("w", w).query(SearchHit.class).list();
+                """).param("q", q).param("w", w).param("s", seriesId).param("bk", bookId).param("pt", partId).param("ch", chapterId).query(SearchHit.class).list();
     }
 
 }

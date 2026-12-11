@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import type { BingoBook } from '../types'
-import { STATUS_LABEL, when } from '../types'
+import { NARRATIVE_STATUS_LABEL, STATUS_LABEL, when } from '../types'
 
 export function ageText(b: BingoBook): string | null {
   const a = b.age
@@ -10,7 +10,7 @@ export function ageText(b: BingoBook): string | null {
   return `${a.value} ans`
 }
 
-const STATUS: Record<string, string> = { VIVANT: 'Vivant', DECEDE: 'Décédé', DESERTEUR: 'Déserteur', PARTI: 'Parti' }
+const STATUS = NARRATIVE_STATUS_LABEL
 
 /** Résumé d'un personnage à une date donnée : sert l'infobulle et le panneau latéral. */
 export default function QuickSheet({ sheet, compact = false, onClose }: { sheet: BingoBook; compact?: boolean; onClose?: () => void }) {

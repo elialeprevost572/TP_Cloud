@@ -23,6 +23,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class FactsService {
     static final Set<String> STATUSES = Set.of("CONFIRME", "PROVISOIRE", "HYPOTHESE", "SUGGESTION_IA", "A_VERIFIER", "REJETE", "INCONNU");
+    /** Événements qui changent le statut narratif d'un personnage (vivant, décédé, disparu…), dans l'ordre du récit. */
+    public static final List<String> LIFE_CATEGORIES = List.of(
+            "DECES", "DEFECTION", "DEPART", "RETOUR", "DISPARITION", "MORT_PRESUMEE", "RESURRECTION", "RETRAIT");
+    /** Même liste, prête à être insérée dans un « in (...) » SQL (valeurs fixes du code, jamais saisies). */
+    public static final String LIFE_SQL = LIFE_CATEGORIES.stream().map(c -> "'" + c + "'").collect(java.util.stream.Collectors.joining(","));
     static final List<String> ITEM_TYPES = List.of("weapon", "power", "technique", "specialty");
 
     private final JdbcClient jdbc;
@@ -113,12 +118,26 @@ public class FactsService {
         return snap;
     }
 
+    /** Organisation désignée par identifiant (elle doit exister dans l'espace) ou par nom (créée au besoin). */
+    public UUID resolveOrganization(UUID ws, UUID id, String name, String type, boolean required) {
+        if (id != null) {
+            if (jdbc.sql("select count(*) from organizations where id = :i and workspace_id = :w").param("i", id).param("w", ws).query(Long.class).single() == 0)
+                throw ApiException.notFound("Organisation");
+            return id;
+        }
+        if (name == null || name.isBlank()) {
+            if (required) throw ApiException.badRequest("Une organisation est requise");
+            return null;
+        }
+        return organization(ws, name, type);
+    }
+
     @Transactional
     public void addMembership(UUID ws, UUID cid, MembershipIn m) {
         String kind = m.relationKind() == null ? "AFFILIATION" : m.relationKind();
         if (!kind.equals("AFFILIATION") && !kind.equals("PARENT")) throw ApiException.badRequest("relationKind invalide");
         String type = m.orgType() != null ? m.orgType() : (kind.equals("PARENT") ? "DIVINITE" : "BUNGALOW");
-        UUID org = organization(ws, m.organization(), type);
+        UUID org = resolveOrganization(ws, m.organizationId(), m.organization(), type, true);
         jdbc.sql("""
                 insert into organization_memberships(id, workspace_id, character_id, organization_id, relation_kind, role,
                                                      from_date_id, to_date_id, validation_status, comment)
@@ -130,7 +149,7 @@ public class FactsService {
 
     @Transactional
     public void addCommand(UUID ws, UUID cid, CommandIn c) {
-        UUID org = c.organization() == null || c.organization().isBlank() ? null : organization(ws, c.organization(), "BUNGALOW");
+        UUID org = resolveOrganization(ws, c.organizationId(), c.organization(), c.orgType() == null ? "BUNGALOW" : c.orgType(), false);
         jdbc.sql("""
                 insert into command_positions(id, workspace_id, character_id, organization_id, function, from_date_id, to_date_id,
                                               validation_status, comment)
@@ -156,13 +175,17 @@ public class FactsService {
     @Transactional
     public void addCharacterEvent(UUID ws, UUID cid, EventIn e, String displayName) {
         String kind = e.kind() == null ? "AUTRE" : e.kind();
-        if (!List.of("DECES", "DEFECTION", "DEPART", "RETOUR", "AUTRE").contains(kind))
+        if (!LIFE_CATEGORIES.contains(kind) && !kind.equals("AUTRE"))
             throw ApiException.badRequest("Catégorie d'événement invalide : " + kind);
         String label = switch (kind) {
             case "DECES" -> "Décès";
             case "DEFECTION" -> "Défection";
             case "DEPART" -> "Départ";
             case "RETOUR" -> "Retour";
+            case "DISPARITION" -> "Disparition";
+            case "MORT_PRESUMEE" -> "Mort présumée";
+            case "RESURRECTION" -> "Résurrection";
+            case "RETRAIT" -> "Retrait";
             default -> "Événement";
         };
         String name = e.name() != null && !e.name().isBlank() ? e.name() : label + " — " + displayName;
@@ -234,8 +257,228 @@ public class FactsService {
     @Transactional
     public void addRescue(UUID ws, UUID rescued, RescueIn r) {
         if (r.rescuerId() == null) throw ApiException.badRequest("rescuerId requis");
-        jdbc.sql("insert into rescues(id, workspace_id, rescued_id, rescuer_id, date_id, danger, validation_status) values (:i,:w,:a,:b,:d,:g,:s)")
-                .param("i", UUID.randomUUID()).param("w", ws).param("a", rescued).param("b", r.rescuerId())
-                .param("d", date(ws, r.date())).param("g", r.danger()).param("s", status(r.status())).update();
+        if (r.rescuerId().equals(rescued)) throw ApiException.badRequest("Un personnage ne peut pas se sauver lui-même");
+        UUID id = UUID.randomUUID();
+        jdbc.sql("insert into rescues(id, workspace_id, rescued_id, rescuer_id, date_id, danger, consequences, validation_status) values (:i,:w,:a,:b,:d,:g,:cq,:s)")
+                .param("i", id).param("w", ws).param("a", rescued).param("b", r.rescuerId())
+                .param("d", date(ws, r.date())).param("g", r.danger()).param("cq", r.consequences()).param("s", status(r.status())).update();
+        setRescueParticipants(ws, id, rescued, r.rescuerId(), r.participantIds());
+    }
+
+    /** Autres participants d'un sauvetage (le sauveteur et le sauvé n'en font pas partie). Remplace la liste existante. */
+    void setRescueParticipants(UUID ws, UUID rescueId, UUID rescued, UUID rescuer, List<UUID> ids) {
+        if (ids == null) return;
+        jdbc.sql("delete from rescue_participants where rescue_id = :r").param("r", rescueId).update();
+        for (UUID c : new java.util.LinkedHashSet<>(ids)) {
+            if (c.equals(rescued) || c.equals(rescuer)) continue;
+            if (jdbc.sql("select count(*) from characters where id = :i and workspace_id = :w and deleted_at is null").param("i", c).param("w", ws).query(Long.class).single() == 0)
+                throw ApiException.notFound("Participant");
+            jdbc.sql("insert into rescue_participants(rescue_id, character_id) values (:r,:c)").param("r", rescueId).param("c", c).update();
+        }
+    }
+
+    // ---- Lecture et correction des rangs et des relevés
+
+    /** Date narrative reçue en JSON : {year, label?, ordinal?}. */
+    @SuppressWarnings("unchecked")
+    static D dateFromJson(Object raw) {
+        if (!(raw instanceof Map<?, ?> m) || !(m.get("year") instanceof Number y)) throw ApiException.badRequest("Une date doit contenir une année");
+        Object label = m.get("label");
+        Object ord = m.get("ordinal");
+        return new D(y.intValue(), label == null ? null : label.toString(), ord instanceof Number n ? n.intValue() : null);
+    }
+
+    public List<Map<String, Object>> rankEntries(UUID ws, UUID cid) {
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (var r : jdbc.sql("""
+                select h.id, r.code, h.validation_status, h.comment, d.year, d.label, d.sort_key
+                from character_rank_history h join ranks r on r.id = h.rank_id join narrative_dates d on d.id = h.date_id
+                where h.character_id = :c and h.workspace_id = :w order by d.sort_key, r.position
+                """).param("c", cid).param("w", ws).query().listOfRows()) {
+            Map<String, Object> v = new java.util.LinkedHashMap<>();
+            v.put("id", r.get("id"));
+            v.put("code", r.get("code"));
+            v.put("date", Map.of("year", r.get("year"), "label", r.get("label") == null ? "" : r.get("label"), "sortKey", r.get("sort_key")));
+            v.put("validationStatus", r.get("validation_status"));
+            v.put("comment", r.get("comment"));
+            out.add(v);
+        }
+        return out;
+    }
+
+    /** Corrige une entrée de l'historique de rangs : seuls les champs présents changent ; le commentaire à null est vidé. */
+    @Transactional
+    public void updateRank(UUID ws, UUID cid, UUID entryId, Map<String, Object> body) {
+        var row = jdbc.sql("select rank_id, date_id from character_rank_history where id = :i and character_id = :c and workspace_id = :w")
+                .param("i", entryId).param("c", cid).param("w", ws).query().listOfRows();
+        if (row.isEmpty()) throw ApiException.notFound("Rang du personnage");
+        UUID rankId = (UUID) row.get(0).get("rank_id");
+        UUID dateId = (UUID) row.get(0).get("date_id");
+        for (String k : body.keySet())
+            if (!List.of("code", "date", "status", "comment").contains(k)) throw ApiException.badRequest("Champ non modifiable : " + k);
+        if (body.containsKey("code")) {
+            String code = body.get("code") == null ? "" : body.get("code").toString().strip();
+            if (code.isEmpty()) throw ApiException.badRequest("Code de rang requis");
+            rankId = defaults.rankId(ws, code);
+            if (rankId == null) rankId = defaults.addRank(ws, code);
+        }
+        if (body.containsKey("date")) dateId = date(ws, dateFromJson(body.get("date")));
+        var clash = jdbc.sql("select count(*) from character_rank_history where character_id = :c and rank_id = :r and date_id = :d and id <> :i")
+                .param("c", cid).param("r", rankId).param("d", dateId).param("i", entryId).query(Long.class).single();
+        if (clash > 0) throw new ApiException(org.springframework.http.HttpStatus.CONFLICT, "Ce rang existe déjà à cette date");
+        jdbc.sql("update character_rank_history set rank_id = :r, date_id = :d where id = :i").param("r", rankId).param("d", dateId).param("i", entryId).update();
+        if (body.containsKey("status")) jdbc.sql("update character_rank_history set validation_status = :s where id = :i")
+                .param("s", status(body.get("status") == null ? null : body.get("status").toString())).param("i", entryId).update();
+        if (body.containsKey("comment")) jdbc.sql("update character_rank_history set comment = :c where id = :i")
+                .param("c", body.get("comment") == null || body.get("comment").toString().isBlank() ? null : body.get("comment").toString().strip()).param("i", entryId).update();
+    }
+
+    /**
+     * Corrige un relevé : seuls les champs présents changent. Dans « values », un nombre remplace la valeur
+     * et null la retire (elle redevient inconnue, jamais 0). Les limites du système de statistiques s'appliquent.
+     */
+    @Transactional
+    @SuppressWarnings("unchecked")
+    public void updateSnapshot(UUID ws, UUID snapshotId, Map<String, Object> body) {
+        var row = jdbc.sql("select stat_system_id from stat_snapshots where id = :i and workspace_id = :w").param("i", snapshotId).param("w", ws)
+                .query().listOfRows();
+        if (row.isEmpty()) throw ApiException.notFound("Relevé");
+        UUID sys = (UUID) row.get(0).get("stat_system_id");
+        var known = List.of("date", "ageStated", "values", "rankCode", "state", "role", "comment", "status", "eventName");
+        for (String k : body.keySet()) if (!known.contains(k)) throw ApiException.badRequest("Champ non modifiable : " + k);
+
+        D date = null;
+        if (body.containsKey("date")) {
+            date = dateFromJson(body.get("date"));
+            jdbc.sql("update stat_snapshots set date_id = :d where id = :i").param("d", date(ws, date)).param("i", snapshotId).update();
+        }
+        if (body.containsKey("ageStated")) {
+            Object a = body.get("ageStated");
+            if (a != null && (!(a instanceof Number n) || n.intValue() < 0)) throw ApiException.badRequest("L'âge doit être un entier positif");
+            jdbc.sql("update stat_snapshots set age_stated = :a where id = :i").param("a", a == null ? null : ((Number) a).intValue()).param("i", snapshotId).update();
+        }
+        if (body.containsKey("rankCode")) {
+            Object c = body.get("rankCode");
+            UUID rank = null;
+            if (c != null && !c.toString().isBlank()) {
+                rank = defaults.rankId(ws, c.toString().strip());
+                if (rank == null) rank = defaults.addRank(ws, c.toString().strip());
+            }
+            jdbc.sql("update stat_snapshots set observed_rank_id = :r where id = :i").param("r", rank).param("i", snapshotId).update();
+        }
+        for (var e : Map.of("state", "physical_state", "role", "role_in_event", "comment", "comment").entrySet()) {
+            if (!body.containsKey(e.getKey())) continue;
+            Object v = body.get(e.getKey());
+            // les noms de colonnes viennent de cette table fixe, jamais de la requête
+            jdbc.sql("update stat_snapshots set " + e.getValue() + " = :v where id = :i")
+                    .param("v", v == null || v.toString().isBlank() ? null : v.toString().strip()).param("i", snapshotId).update();
+        }
+        if (body.containsKey("status")) jdbc.sql("update stat_snapshots set validation_status = :s where id = :i")
+                .param("s", status(body.get("status") == null ? null : body.get("status").toString())).param("i", snapshotId).update();
+        if (body.containsKey("eventName")) {
+            Object n = body.get("eventName");
+            UUID ev = null;
+            if (n != null && !n.toString().isBlank()) {
+                D when = date != null ? date : jdbc.sql("select d.year, d.label, d.ordinal from stat_snapshots s join narrative_dates d on d.id = s.date_id where s.id = :i")
+                        .param("i", snapshotId).query((rs, i) -> new D(rs.getInt("year"), rs.getString("label"), rs.getInt("ordinal"))).single();
+                ev = event(ws, n.toString().strip(), "AUTRE", when, null);
+            }
+            jdbc.sql("update stat_snapshots set event_id = :e where id = :i").param("e", ev).param("i", snapshotId).update();
+        }
+        if (body.containsKey("values")) {
+            if (!(body.get("values") instanceof Map<?, ?> values)) throw ApiException.badRequest("« values » doit être un objet code → valeur");
+            var limits = jdbc.sql("select min_value, max_value from stat_systems where id = :s").param("s", sys).query().singleRow();
+            BigDecimal min = (BigDecimal) limits.get("min_value");
+            BigDecimal max = (BigDecimal) limits.get("max_value");
+            for (var e : ((Map<String, Object>) values).entrySet()) {
+                UUID ind = jdbc.sql("select id from stat_indicators where stat_system_id = :s and code = :c").param("s", sys).param("c", e.getKey())
+                        .query(UUID.class).optional().orElseThrow(() -> ApiException.badRequest("Indicateur inconnu : " + e.getKey()));
+                if (e.getValue() == null) {
+                    jdbc.sql("delete from stat_values where snapshot_id = :s and indicator_id = :i").param("s", snapshotId).param("i", ind).update();
+                    continue;
+                }
+                if (!(e.getValue() instanceof Number num)) throw ApiException.badRequest("« " + e.getKey() + " » doit être un nombre");
+                BigDecimal v = new BigDecimal(num.toString());
+                if (v.compareTo(min) < 0 || (max != null && v.compareTo(max) > 0))
+                    throw ApiException.badRequest("Valeur hors des limites du système (" + e.getKey() + " = " + v + ")");
+                jdbc.sql("""
+                        insert into stat_values(snapshot_id, indicator_id, value) values (:s,:i,:v)
+                        on conflict (snapshot_id, indicator_id) do update set value = excluded.value
+                        """).param("s", snapshotId).param("i", ind).param("v", v).update();
+            }
+        }
+    }
+
+    // ---- Correction des appartenances et des commandements
+
+    private static String text(Object o) { return o == null || o.toString().isBlank() ? null : o.toString().strip(); }
+
+    private UUID orgFromBody(UUID ws, Map<String, Object> body, String defaultType, boolean required) {
+        UUID id = null;
+        if (body.get("organizationId") != null) {
+            try { id = UUID.fromString(body.get("organizationId").toString()); } catch (IllegalArgumentException e) { throw ApiException.badRequest("« organizationId » invalide"); }
+        }
+        return resolveOrganization(ws, id, text(body.get("organization")), text(body.get("orgType")) == null ? defaultType : text(body.get("orgType")), required);
+    }
+
+    @Transactional
+    public void updateMembership(UUID ws, UUID cid, UUID mid, Map<String, Object> body) {
+        if (jdbc.sql("select count(*) from organization_memberships where id = :m and character_id = :c and workspace_id = :w")
+                .param("m", mid).param("c", cid).param("w", ws).query(Long.class).single() == 0) throw ApiException.notFound("Appartenance");
+        for (String k : body.keySet())
+            if (!List.of("organizationId", "organization", "orgType", "role", "from", "to", "status", "comment").contains(k)) throw ApiException.badRequest("Champ non modifiable : " + k);
+        if (body.containsKey("organizationId") || body.containsKey("organization")) {
+            UUID org = orgFromBody(ws, body, "BUNGALOW", true);
+            jdbc.sql("update organization_memberships set organization_id = :o where id = :m").param("o", org).param("m", mid).update();
+        }
+        if (body.containsKey("role")) jdbc.sql("update organization_memberships set role = :v where id = :m").param("v", text(body.get("role"))).param("m", mid).update();
+        if (body.containsKey("comment")) jdbc.sql("update organization_memberships set comment = :v where id = :m").param("v", text(body.get("comment"))).param("m", mid).update();
+        if (body.containsKey("status")) jdbc.sql("update organization_memberships set validation_status = :v where id = :m").param("v", status(text(body.get("status")))).param("m", mid).update();
+        if (body.containsKey("from")) jdbc.sql("update organization_memberships set from_date_id = :v where id = :m").param("v", date(ws, DateJson.parse(body.get("from")))).param("m", mid).update();
+        if (body.containsKey("to")) jdbc.sql("update organization_memberships set to_date_id = :v where id = :m").param("v", date(ws, DateJson.parse(body.get("to")))).param("m", mid).update();
+    }
+
+    public List<Map<String, Object>> commands(UUID ws, UUID cid) {
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (var r : jdbc.sql("""
+                select p.id, p.function, p.validation_status, p.comment, o.id as org_id, o.name as organization,
+                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, t.year as t_year, t.label as t_label, t.sort_key as t_sort_key
+                from command_positions p left join organizations o on o.id = p.organization_id
+                left join narrative_dates f on f.id = p.from_date_id left join narrative_dates t on t.id = p.to_date_id
+                where p.character_id = :c and p.workspace_id = :w order by f.sort_key nulls first, p.function
+                """).param("c", cid).param("w", ws).query().listOfRows()) {
+            Map<String, Object> v = new java.util.LinkedHashMap<>();
+            v.put("id", r.get("id"));
+            v.put("function", r.get("function"));
+            v.put("organizationId", r.get("org_id"));
+            v.put("organization", r.get("organization"));
+            v.put("from", DateJson.of(r, "f_"));
+            v.put("to", DateJson.of(r, "t_"));
+            v.put("validationStatus", r.get("validation_status"));
+            v.put("comment", r.get("comment"));
+            out.add(v);
+        }
+        return out;
+    }
+
+    @Transactional
+    public void updateCommand(UUID ws, UUID cid, UUID id, Map<String, Object> body) {
+        if (jdbc.sql("select count(*) from command_positions where id = :m and character_id = :c and workspace_id = :w")
+                .param("m", id).param("c", cid).param("w", ws).query(Long.class).single() == 0) throw ApiException.notFound("Commandement");
+        for (String k : body.keySet())
+            if (!List.of("organizationId", "organization", "orgType", "function", "from", "to", "status", "comment").contains(k)) throw ApiException.badRequest("Champ non modifiable : " + k);
+        if (body.containsKey("organizationId") || body.containsKey("organization")) {
+            UUID org = orgFromBody(ws, body, "BUNGALOW", false);
+            jdbc.sql("update command_positions set organization_id = :o where id = :m").param("o", org).param("m", id).update();
+        }
+        if (body.containsKey("function")) {
+            String f = text(body.get("function"));
+            if (f == null) throw ApiException.badRequest("La fonction est obligatoire");
+            jdbc.sql("update command_positions set function = :v where id = :m").param("v", f).param("m", id).update();
+        }
+        if (body.containsKey("comment")) jdbc.sql("update command_positions set comment = :v where id = :m").param("v", text(body.get("comment"))).param("m", id).update();
+        if (body.containsKey("status")) jdbc.sql("update command_positions set validation_status = :v where id = :m").param("v", status(text(body.get("status")))).param("m", id).update();
+        if (body.containsKey("from")) jdbc.sql("update command_positions set from_date_id = :v where id = :m").param("v", date(ws, DateJson.parse(body.get("from")))).param("m", id).update();
+        if (body.containsKey("to")) jdbc.sql("update command_positions set to_date_id = :v where id = :m").param("v", date(ws, DateJson.parse(body.get("to")))).param("m", id).update();
     }
 }

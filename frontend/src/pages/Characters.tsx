@@ -1,22 +1,30 @@
 import { useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { post } from '../api'
+import { Link } from 'react-router-dom'
 import { useApi } from '../hooks'
-import type { CharacterSummary, Series } from '../types'
+import { api } from '../api'
+import type { CharacterSummary } from '../types'
+import ScopeFilter from '../components/ScopeFilter'
+import { useScope } from '../scope'
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
 const strip = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase()
 
 export default function Characters() {
-  const nav = useNavigate()
   const [q, setQ] = useState('')
-  const [seriesId, setSeriesId] = useState('')
+  const sc = useScope()
   const [sort, setSort] = useState<'first' | 'last'>('first')
   const [view, setView] = useState<'list' | 'table' | 'cards'>('list')
-  const series = useApi<Series[]>('/api/catalog/series')
-  const params = new URLSearchParams()
+  const params = sc.params()
   if (q) params.set('q', q)
-  if (seriesId) params.set('seriesId', seriesId)
+  // Les personnages de la liste dépendent de la date seulement pour l'appartenance à l'organisation : on ne passe pas view_mode ici
+  params.delete('view_mode')
+  const exportMd = async (kind: 'bingo-book' | 'biography', file: string) => {
+    const md = await api<string>(`/api/characters/${kind}/export?${sc.params()}`)
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }))
+    a.download = file
+    a.click()
+  }
   const list = useApi<CharacterSummary[]>(`/api/characters?${params}`)
 
   const sorted = useMemo(() => {
@@ -33,22 +41,19 @@ export default function Characters() {
     return m
   }, [sorted, sort])
 
-  const create = async () => {
-    const name = window.prompt('Nom complet du personnage (prénoms puis nom)')
-    if (!name) return
-    const c = await post<{ id: string }>('/api/characters', { displayName: name })
-    nav(`/characters/${c.id}`)
-  }
-
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">Abécédaire des personnages</h1>
-        <button className="btn" onClick={create}>Nouveau personnage</button>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn-ghost" title="Selon les filtres ci-dessous" onClick={() => void exportMd('bingo-book', 'bingo-book.md')}>Exporter le Bingo Book</button>
+          <button className="btn-ghost" title="Selon les filtres ci-dessous" onClick={() => void exportMd('biography', 'abecedaire-biographique.md')}>Exporter l’abécédaire biographique</button>
+          <Link className="btn" to="/characters/new">Nouveau personnage</Link>
+        </div>
       </header>
+      <ScopeFilter s={sc} show={{ reader: true }} />
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-60 flex-1"><label className="label">Recherche (nom, prénom, alias, sans accents)</label><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="amelie, alatir, will…" /></div>
-        <div><label className="label">Série</label><select className="input" value={seriesId} onChange={(e) => setSeriesId(e.target.value)}><option value="">Toutes</option>{(series.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}</select></div>
         <div><label className="label">Tri</label><select className="input" value={sort} onChange={(e) => setSort(e.target.value as 'first' | 'last')}><option value="first">Par prénom</option><option value="last">Par nom</option></select></div>
         <div><label className="label">Affichage</label><select className="input" value={view} onChange={(e) => setView(e.target.value as typeof view)}><option value="list">Liste</option><option value="table">Tableau</option><option value="cards">Fiches</option></select></div>
       </div>

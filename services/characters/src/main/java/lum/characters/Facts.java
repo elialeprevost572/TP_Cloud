@@ -11,11 +11,13 @@ public final class Facts {
     public record D(Integer year, String label, Integer ordinal) {}
     public record SnapshotIn(D date, Integer ageStated, Map<String, Number> values, String rankCode, String state,
                              String role, String comment, String status, String eventName) {}
+    /** L'organisation se désigne par son identifiant, ou par son nom (créée au besoin avec orgType). */
     public record MembershipIn(String organization, String orgType, String relationKind, String role, D from, D to,
-                               String status, String comment) {}
-    public record CommandIn(String organization, String function, D from, D to, String status, String comment) {}
+                               String status, String comment, UUID organizationId) {}
+    public record CommandIn(String organization, String function, D from, D to, String status, String comment,
+                            UUID organizationId, String orgType) {}
     public record ItemIn(String name, String description, String category, Boolean ultimate, D date, String status) {}
     public record EventIn(String kind, String name, D date, String status, String comment) {}
     public record RankIn(String code, D date, String status, String comment) {}
-    public record RescueIn(UUID rescuerId, String rescuerName, D date, String danger, String status) {}
+    public record RescueIn(UUID rescuerId, String rescuerName, D date, String danger, String status, String consequences, java.util.List<UUID> participantIds) {}
 }

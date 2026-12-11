@@ -26,7 +26,11 @@ public class BingoBookController {
     private final BingoBookService service;
     private final JdbcClient jdbc;
 
-    public BingoBookController(BingoBookService service, JdbcClient jdbc) {
+    private final ScopeService scopes;
+    private final BiographyController biographies;
+    public BingoBookController(BingoBookService service, JdbcClient jdbc, ScopeService scopes, BiographyController biographies) {
+        this.scopes = scopes;
+        this.biographies = biographies;
         this.service = service;
         this.jdbc = jdbc;
     }
@@ -39,7 +43,10 @@ public class BingoBookController {
                 if (year == null) throw ApiException.badRequest("as_of (année) requis en mode chronologique");
                 yield new BingoBookService.AsOf(year, ordinal);
             }
-            case "reader" -> throw ApiException.badRequest("Le mode lecteur n'est pas encore disponible");
+            case "reader" -> {
+                if (year == null) throw ApiException.badRequest("as_of (année) requis en mode lecteur");
+                yield new BingoBookService.AsOf(year, ordinal, true);
+            }
             default -> throw ApiException.badRequest("view_mode invalide : " + mode);
         };
     }
@@ -64,7 +71,7 @@ public class BingoBookController {
         if (jdbc.sql("select count(*) from characters where id = :i and workspace_id = :w and deleted_at is null")
                 .param("i", id).param("w", w).query(Long.class).single() == 0) throw ApiException.notFound("Personnage");
         var a = asOf(viewMode, year, ordinal);
-        return service.statistics(w, id, a == null ? null : a.key(), false);
+        return service.statistics(w, id, a == null ? null : a.key(), false, a != null && a.reader());
     }
 
     /** Chronologie d'un personnage : rangs, relevés, événements et sauvetages, triés par date narrative. */
@@ -109,20 +116,18 @@ public class BingoBookController {
     @Transactional
     public ResponseEntity<String> export(@RequestParam(required = false) UUID seriesId,
                                          @RequestParam(required = false) UUID bookId,
+                                         @RequestParam(required = false) List<UUID> chapterIds,
+                                         @RequestParam(required = false) UUID organizationId,
+                                         @RequestParam(name = "view_mode", required = false) String viewMode,
+                                         @RequestParam(name = "as_of", required = false) Integer year,
+                                         @RequestParam(name = "as_of_ordinal", required = false) Integer ordinal,
                                          @RequestParam(defaultValue = "Bingo Book") String title) {
         UUID w = WorkspaceContext.require().workspaceId();
-        List<UUID> ids = jdbc.sql("""
-                select c.id from characters c
-                where c.workspace_id = :w and c.deleted_at is null
-                  and (cast(:s as uuid) is null or exists (select 1 from character_books b where b.character_id = c.id and b.series_id = :s))
-                  and (cast(:b as uuid) is null or exists (select 1 from character_books b where b.character_id = c.id and b.book_id = :b))
-                order by coalesce((select value from character_names n where n.character_id = c.id and n.kind = 'PRENOM' order by position limit 1), c.display_name),
-                         c.display_name
-                """).param("w", w).param("s", seriesId).param("b", bookId).query(UUID.class).list();
+        var asOf = asOf(viewMode, year, ordinal);
         StringBuilder md = new StringBuilder("# ").append(title).append("\n\n");
         String letter = null;
-        for (UUID id : ids) {
-            var sheet = service.sheet(w, id, null, true);
+        for (UUID id : orderedIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, organizationId, asOf == null ? null : asOf.key()))) {
+            var sheet = service.sheet(w, id, asOf, true);
             String name = (String) sheet.get("displayName");
             String l = name.isEmpty() ? "#" : name.substring(0, 1).toUpperCase();
             if (!l.equals(letter)) {
@@ -133,6 +138,93 @@ public class BingoBookController {
         }
         return ResponseEntity.ok().contentType(new MediaType("text", "markdown", java.nio.charset.StandardCharsets.UTF_8))
                 .header("Content-Disposition", "attachment; filename=\"bingo-book.md\"").body(md.toString());
+    }
+
+    /** Personnages du périmètre, triés par prénom (ordre de l'abécédaire). */
+    private List<UUID> orderedIds(UUID w, ScopeService.Scope scope) {
+        var in = scopes.characterIds(w, scope);
+        List<UUID> all = jdbc.sql("""
+                select c.id from characters c
+                where c.workspace_id = :w and c.deleted_at is null
+                order by coalesce((select value from character_names n where n.character_id = c.id and n.kind = 'PRENOM' order by position limit 1), c.display_name),
+                         c.display_name
+                """).param("w", w).query(UUID.class).list();
+        return in == null ? all : all.stream().filter(in::contains).toList();
+    }
+
+    /** Abécédaire biographique en Markdown : les 20 rubriques de chaque personnage du périmètre. */
+    @GetMapping(value = "/biography/export", produces = "text/markdown;charset=UTF-8")
+    @Transactional
+    @SuppressWarnings("unchecked")
+    public ResponseEntity<String> exportBiographies(@RequestParam(required = false) UUID seriesId,
+                                                    @RequestParam(required = false) UUID bookId,
+                                                    @RequestParam(required = false) List<UUID> chapterIds,
+                                                    @RequestParam(required = false) UUID organizationId,
+                                                    @RequestParam(name = "view_mode", required = false) String viewMode,
+                                                    @RequestParam(name = "as_of", required = false) Integer year,
+                                                    @RequestParam(name = "as_of_ordinal", required = false) Integer ordinal,
+                                                    @RequestParam(defaultValue = "Abécédaire biographique") String title) {
+        UUID w = WorkspaceContext.require().workspaceId();
+        var asOf = asOf(viewMode, year, ordinal);
+        Integer k = asOf == null ? null : asOf.key();
+        StringBuilder md = new StringBuilder("# ").append(title).append("\n\n");
+        String letter = null;
+        for (UUID id : orderedIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, organizationId, k))) {
+            var sheet = biographies.sheet(w, id, k, asOf != null && asOf.reader());
+            String name = (String) sheet.get("displayName");
+            String l = name.isEmpty() ? "#" : name.substring(0, 1).toUpperCase();
+            if (!l.equals(letter)) {
+                md.append("## ").append(l).append(" — Personnages\n\n");
+                letter = l;
+            }
+            md.append("### ").append(name).append("\n\n");
+            var order = (List<Map<String, Object>>) sheet.get("sectionOrder");
+            var sections = (Map<String, Object>) sheet.get("sections");
+            int n = 1;
+            for (var sec : order) {
+                String body = plain(sections.get(sec.get("key")));
+                if (!body.isBlank()) md.append(n).append(". **").append(sec.get("title")).append("**\n").append(body).append("\n");
+                n++;
+            }
+        }
+        return ResponseEntity.ok().contentType(new MediaType("text", "markdown", java.nio.charset.StandardCharsets.UTF_8))
+                .header("Content-Disposition", "attachment; filename=\"abecedaire-biographique.md\"").body(md.toString());
+    }
+
+    private static final java.util.Set<String> SKIP = java.util.Set.of("id", "characterAId", "characterBId", "sourceId", "targetId", "placeId", "bookId", "chapterId", "sortKey", "validationStatus", "snapshots");
+
+    /** Texte lisible d'une rubrique : listes à puces, valeurs séparées par « · » ; les identifiants techniques sont omis. */
+    @SuppressWarnings("unchecked")
+    private static String plain(Object v) {
+        if (v == null) return "";
+        if (v instanceof List<?> l) {
+            StringBuilder sb = new StringBuilder();
+            for (Object o : l) {
+                String line = o instanceof Map<?, ?> m ? oneLine((Map<String, Object>) m) : String.valueOf(o);
+                if (!line.isBlank()) sb.append("   - ").append(line).append("\n");
+            }
+            return sb.toString();
+        }
+        if (v instanceof Map<?, ?> m) {
+            String line = oneLine((Map<String, Object>) m);
+            return line.isBlank() ? "" : "   " + line + "\n";
+        }
+        String s = String.valueOf(v);
+        return s.isBlank() ? "" : "   " + s.replace("\n", "\n   ") + "\n";
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String oneLine(Map<String, Object> m) {
+        List<String> parts = new java.util.ArrayList<>();
+        for (var e : m.entrySet()) {
+            if (SKIP.contains(e.getKey()) || e.getValue() == null) continue;
+            Object x = e.getValue();
+            if (x instanceof Map<?, ?> d && d.containsKey("year")) x = d.get("label") != null ? d.get("year") + " — " + d.get("label") : String.valueOf(d.get("year"));
+            else if (x instanceof Map<?, ?> || x instanceof List<?>) continue;
+            String t = String.valueOf(x);
+            if (!t.isBlank()) parts.add(t);
+        }
+        return String.join(" · ", parts);
     }
 
     @GetMapping(value = "/{id}/bingo-book/export", produces = "text/markdown;charset=UTF-8")

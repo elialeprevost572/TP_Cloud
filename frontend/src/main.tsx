@@ -9,7 +9,17 @@ import BookPage from './pages/BookPage'
 import Reader from './pages/Reader'
 import Characters from './pages/Characters'
 import CharacterPage from './pages/CharacterPage'
+import CharacterNew from './pages/CharacterNew'
 import Settings from './pages/Settings'
+import Organizations from './pages/Organizations'
+import Registry from './pages/Registry'
+import CustomFields from './pages/CustomFields'
+import Dashboard from './pages/Dashboard'
+import Account from './pages/Account'
+import Search from './pages/Search'
+import World from './pages/World'
+import RelationGraph from './pages/RelationGraph'
+import OrganizationPage from './pages/OrganizationPage'
 import { session } from './api'
 
 function Private({ children }: { children: React.ReactNode }) {
@@ -28,7 +38,17 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/books/:bookId" element={<BookPage />} />
           <Route path="/chapters/:chapterId" element={<Reader />} />
           <Route path="/characters" element={<Characters />} />
+          <Route path="/characters/new" element={<CharacterNew />} />
           <Route path="/characters/:characterId" element={<CharacterPage />} />
+          <Route path="/custom-fields" element={<CustomFields />} />
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/account" element={<Account />} />
+          <Route path="/search" element={<Search />} />
+          <Route path="/world" element={<World />} />
+          <Route path="/relations" element={<RelationGraph />} />
+          <Route path="/registry" element={<Registry />} />
+          <Route path="/organizations" element={<Organizations />} />
+          <Route path="/organizations/:organizationId" element={<OrganizationPage />} />
           <Route path="/settings" element={<Settings />} />
         </Route>
       </Routes>

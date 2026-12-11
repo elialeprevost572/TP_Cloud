@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { get, post } from '../api'
+import { get, post, put } from '../api'
 import { useApi } from '../hooks'
 import { asOfFromKey, type BingoBook, type Block, type Candidate, type ChapterDetail, type ChapterSummary, type CharacterSummary } from '../types'
 import QuickSheet from '../components/QuickSheet'
+import UnknownNames from '../components/UnknownNames'
 import AnalysisBadge from '../components/AnalysisBadge'
 
 type CandidatesResponse = { status: string; candidates: Candidate[] }
@@ -30,17 +31,19 @@ export default function Reader() {
   const [error, setError] = useState<string | null>(null)
   const sheets = useRef(new Map<string, Promise<BingoBook>>())
   const asOf = asOfFromKey(chapter.data?.narrativeSortKey)
+  // Mode lecteur : fiches limitées aux faits confirmés connus à la date du chapitre (préférence conservée)
+  const [spoilerFree, setSpoilerFree] = useState(() => localStorage.getItem('lum.readerMode') === '1')
 
   // Fiche à la date du chapitre (mode chronologique), mise en cache par personnage
   const sheet = useCallback((id: string) => {
     let p = sheets.current.get(id)
     if (!p) {
-      const q = asOf ? `?view_mode=chronological&as_of=${asOf.year}&as_of_ordinal=${asOf.ordinal || 9999}` : ''
+      const q = asOf ? `?view_mode=${spoilerFree ? 'reader' : 'chronological'}&as_of=${asOf.year}&as_of_ordinal=${asOf.ordinal || 9999}` : ''
       p = get<BingoBook>(`/api/characters/${id}/bingo-book${q}`)
       sheets.current.set(id, p)
     }
     return p
-  }, [asOf?.year, asOf?.ordinal])
+  }, [asOf?.year, asOf?.ordinal, spoilerFree])
 
   const reloadCands = cands.reload, reloadMentions = mentions.reload, reloadChapter = chapter.reload
   const refresh = useCallback(() => { void reloadCands(); void reloadMentions(); void reloadChapter() }, [reloadCands, reloadMentions, reloadChapter])
@@ -53,7 +56,11 @@ export default function Reader() {
     return () => clearInterval(t)
   }, [pending, refresh])
 
-  useEffect(() => { sheets.current.clear(); setPanel(null); setOpen(null) }, [chapterId])
+  useEffect(() => { sheets.current.clear(); setPanel(null); setOpen(null) }, [chapterId, spoilerFree])
+
+  // Progression de lecture : le chapitre ouvert est mémorisé pour son livre
+  const bookId = chapter.data?.bookId
+  useEffect(() => { if (bookId && chapterId) void put(`/api/catalog/books/${bookId}/progress`, { chapterId }).catch(() => undefined) }, [bookId, chapterId])
 
   const byBlock = useMemo(() => {
     const m = new Map<string, Candidate[]>()
@@ -162,6 +169,7 @@ export default function Reader() {
           </div>
         )}
 
+        {!pending && <UnknownNames chapterId={c.id} bookId={c.bookId} characters={characters.data ?? []} readonly={false} onChanged={() => { refresh(); void characters.reload() }} />}
         <div className="card space-y-3 text-sm">
           <h2 className="font-semibold">Personnages du chapitre</h2>
           {suggested > 0 && <button className="btn w-full justify-center" onClick={() => act(() => post(`/api/analysis/chapters/${c.id}/confirm-unambiguous`))}>Confirmer les {suggested} occurrence(s) non ambiguë(s)</button>}
@@ -176,6 +184,9 @@ export default function Reader() {
           </ul>
           {(mentions.data ?? []).length === 0 && !pending && <p className="text-xs text-stone-500">Aucune mention confirmée.</p>}
           <button className="text-xs text-stone-500 underline" onClick={() => act(() => post(`/api/analysis/chapters/${c.id}/analyze`))}>Réanalyser le chapitre</button>
+          <label className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-400" title="Les fiches ne montrent que les faits confirmés et connus à la date du chapitre">
+            <input type="checkbox" checked={spoilerFree} onChange={(e) => { localStorage.setItem('lum.readerMode', e.target.checked ? '1' : '0'); setSpoilerFree(e.target.checked) }} /> Mode lecteur (sans révélations)
+          </label>
           <p className="text-xs text-stone-400">Astuce : sélectionnez un mot du texte pour l’annoter (surnom, périphrase).</p>
         </div>
       </aside>

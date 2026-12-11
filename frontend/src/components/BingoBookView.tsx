@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import type { BingoBook, Dated, NarrativeDate } from '../types'
-import { STATUS_LABEL, when } from '../types'
+import { SEVERITY_LABEL, STATUS_LABEL, when } from '../types'
 
 function Status({ s }: { s?: string }) {
   if (!s || s === 'CONFIRME') return null
@@ -44,7 +44,10 @@ export default function BingoBookView({ b, showEmpty }: { b: BingoBook; showEmpt
           </p>
         ))}
       </div>) : null,
-    injuries: s.injuries.length ? <ul>{s.injuries.map((i, k) => <li key={k}><b>{when(i.date)}</b> : {i.state}</li>)}</ul> : null,
+    injuries: s.injuries.length ? <ul>{s.injuries.map((i, k) => (
+      <li key={k}><b>{when(i.date)}</b> : {i.state}{i.severity ? ` (${SEVERITY_LABEL[i.severity] ?? i.severity})` : ''}
+        {i.healedDate ? ` — guéri en ${when(i.healedDate)}` : ''}{i.healer ? `, soigné par ${i.healer}` : ''}<Status s={i.validationStatus ?? 'CONFIRME'} />
+        {(i.consequences || i.treatment || i.permanentEffects) && <p className="text-sm text-stone-500">{[i.consequences && `Conséquences : ${i.consequences}`, i.treatment && `Soins : ${i.treatment}`, i.permanentEffects && `Séquelles : ${i.permanentEffects}`].filter(Boolean).join(' · ')}</p>}</li>))}</ul> : null,
     events: s.events.length ? <ul>{s.events.map((e, k) => <li key={k}><b>{e.name}</b> ({when(e.date)}){e.role ? ` — ${e.role}` : ''}</li>)}</ul> : null,
     rescues: s.rescues.length ? <ul>{s.rescues.map((r, k) => <li key={k}>{r.direction === 'SAUVE_PAR' ? 'Sauvé(e) par ' : 'A sauvé '}<Link className="text-indigo-600 underline" to={`/characters/${r.otherId}`}>{r.otherName}</Link> ({when(r.date)}){r.danger ? ` — ${r.danger}` : ''}<Status s={r.validationStatus} /></li>)}</ul> : null,
     departure: s.departure.length ? <ul>{s.departure.map((d, k) => <li key={k}><b>{d.name}</b> ({when(d.date)})<Status s={d.validationStatus} />{d.description && <p className="text-sm text-stone-500">{d.description}</p>}</li>)}</ul> : null,

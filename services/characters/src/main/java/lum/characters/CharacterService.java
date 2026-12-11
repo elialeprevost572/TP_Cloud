@@ -14,7 +14,7 @@ public class CharacterService {
 
     public record CreateRequest(String displayName, List<AliasGenerator.Name> names, List<AliasGenerator.Alias> aliases,
                                 String gender, String species, Integer birthYear, Integer importance,
-                                String description, UUID originUniverseId) {}
+                                String description, UUID originUniverseId, String origin, String familyNote) {}
 
     private final JdbcClient jdbc;
     private final DictionaryPublisher dictionary;
@@ -26,7 +26,7 @@ public class CharacterService {
 
     @Transactional
     public UUID create(UUID ws, CreateRequest r, boolean publish) {
-        List<AliasGenerator.Name> names = r.names() == null ? new ArrayList<>() : new ArrayList<>(r.names());
+        List<AliasGenerator.Name> names = r.names() == null ? new ArrayList<>() : cleanNames(r.names(), false);
         String display = r.displayName();
         if (names.isEmpty()) {
             if (display == null || display.isBlank()) throw ApiException.badRequest("Nom requis");
@@ -38,14 +38,14 @@ public class CharacterService {
         UUID id = UUID.randomUUID();
         jdbc.sql("""
                 insert into characters(id, workspace_id, origin_universe_id, display_name, normalized_name, gender, species,
-                                       birth_year, importance, description)
-                values (:i,:w,:u,:d,:n,:g,:s,:b,:imp,:desc)
+                                       birth_year, importance, description, origin, family_note)
+                values (:i,:w,:u,:d,:n,:g,:s,:b,:imp,:desc,:o,:f)
                 """).param("i", id).param("w", ws).param("u", r.originUniverseId()).param("d", display)
                 .param("n", Text.normalize(display)).param("g", r.gender()).param("s", r.species()).param("b", r.birthYear())
-                .param("imp", r.importance() == null ? 0 : r.importance()).param("desc", r.description()).update();
+                .param("imp", checkImportance(r.importance())).param("desc", r.description())
+                .param("o", r.origin()).param("f", r.familyNote()).update();
         int[] pos = new int[3];
         for (var n : names) {
-            if (!List.of("PRENOM", "DEUXIEME_PRENOM", "NOM").contains(n.kind())) throw ApiException.badRequest("Type de nom invalide : " + n.kind());
             int k = List.of("PRENOM", "DEUXIEME_PRENOM", "NOM").indexOf(n.kind());
             jdbc.sql("insert into character_names(id, character_id, kind, value, position) values (:i,:c,:k,:v,:p)")
                     .param("i", UUID.randomUUID()).param("c", id).param("k", n.kind()).param("v", n.value().strip()).param("p", ++pos[k]).update();
@@ -54,6 +54,31 @@ public class CharacterService {
         if (r.aliases() != null) for (var a : r.aliases()) addAlias(ws, id, a.value(), a.category());
         if (publish) dictionary.publish(ws, id);
         return id;
+    }
+
+    static final List<String> NAME_KINDS = List.of("PRENOM", "DEUXIEME_PRENOM", "NOM");
+
+    /** Valeur d'importance : 0 (simple mention) à 5 (personnage central). */
+    static int checkImportance(Integer v) {
+        if (v == null) return 0;
+        if (v < 0 || v > 5) throw ApiException.badRequest("L'importance doit être comprise entre 0 et 5");
+        return v;
+    }
+
+    /**
+     * Noms nettoyés : types valides, valeurs non vides. Avec {@code required}, il faut au moins un prénom ou un nom
+     * (le nom affiché en dépend).
+     */
+    static List<AliasGenerator.Name> cleanNames(List<AliasGenerator.Name> names, boolean required) {
+        List<AliasGenerator.Name> out = new ArrayList<>();
+        for (var n : names) {
+            if (n == null || n.value() == null || n.value().isBlank()) continue;
+            if (!NAME_KINDS.contains(n.kind())) throw ApiException.badRequest("Type de nom invalide : " + n.kind());
+            out.add(new AliasGenerator.Name(n.kind(), n.value().strip()));
+        }
+        if (required && out.stream().noneMatch(n -> !n.kind().equals("DEUXIEME_PRENOM")))
+            throw ApiException.badRequest("Renseignez au moins un prénom ou un nom");
+        return out;
     }
 
     /** Régénère les alias issus des noms ; les alias manuels sont conservés. */

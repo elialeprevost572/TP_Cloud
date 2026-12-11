@@ -1,14 +1,23 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { post } from '../api'
+import { del, patch, post } from '../api'
+import EditForm from '../components/EditForm'
 import { useApi } from '../hooks'
-import type { Book, Series, Universe } from '../types'
+import { WRITING_STATUSES, type Book, type Series, type Universe } from '../types'
 
 export default function Library() {
   const universes = useApi<Universe[]>('/api/catalog/universes')
   const series = useApi<Series[]>('/api/catalog/series')
   const books = useApi<Book[]>('/api/catalog/books')
   const reload = () => { void universes.reload(); void series.reload(); void books.reload() }
+  const [editing, setEditing] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const done = () => { setEditing(null); reload() }
+  const remove = async (path: string, question: string) => {
+    if (!window.confirm(question)) return
+    setNotice(null)
+    try { await del(path); reload() } catch (err) { setNotice((err as Error).message) }
+  }
   const standalone = (books.data ?? []).filter((b) => !b.seriesId)
 
   return (
@@ -17,15 +26,30 @@ export default function Library() {
         <h1 className="text-2xl font-bold">Bibliothèque</h1>
       </header>
       {(universes.error || series.error) && <p className="text-red-600">{universes.error || series.error}</p>}
+      {notice && <p className="rounded-md border border-red-300 bg-red-50 p-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">{notice}</p>}
 
       {(universes.data ?? []).map((u) => (
         <section key={u.id} className="space-y-3">
-          <h2 className="text-lg font-semibold">{u.name} <span className="text-sm font-normal text-stone-500">{u.genre}</span></h2>
+          <div className="flex flex-wrap items-baseline gap-3">
+            <h2 className="text-lg font-semibold">{u.name} <span className="text-sm font-normal text-stone-500">{u.genre}</span></h2>
+            <button className="text-xs text-indigo-600 underline" onClick={() => setEditing(`u:${u.id}`)}>Modifier</button>
+            <button className="text-xs text-red-600 underline" onClick={() => void remove(`/api/catalog/universes/${u.id}`, `Supprimer l’univers « ${u.name} » ?`)}>Supprimer</button>
+          </div>
+          {editing === `u:${u.id}` && (
+            <EditForm initial={u} onCancel={() => setEditing(null)} onSave={async (c) => { await patch(`/api/catalog/universes/${u.id}`, c); done() }}
+              fields={[{ key: 'name', label: 'Nom', required: true }, { key: 'genre', label: 'Genre' }, { key: 'description', label: 'Description', type: 'textarea' }]} />
+          )}
           {u.description && <p className="text-sm text-stone-500">{u.description}</p>}
-          {(series.data ?? []).filter((s) => s.universeId === u.id).map((s) => <SeriesShelf key={s.id} series={s} books={books.data ?? []} />)}
+          {(series.data ?? []).filter((s) => s.universeId === u.id).map((s) => (
+            <SeriesShelf key={s.id} series={s} books={books.data ?? []} universes={universes.data ?? []} editing={editing === `s:${s.id}`}
+              onEdit={() => setEditing(`s:${s.id}`)} onCancel={() => setEditing(null)} onSaved={done} onRemove={remove} />
+          ))}
         </section>
       ))}
-      {(series.data ?? []).filter((s) => !s.universeId).map((s) => <SeriesShelf key={s.id} series={s} books={books.data ?? []} />)}
+      {(series.data ?? []).filter((s) => !s.universeId).map((s) => (
+        <SeriesShelf key={s.id} series={s} books={books.data ?? []} universes={universes.data ?? []} editing={editing === `s:${s.id}`}
+          onEdit={() => setEditing(`s:${s.id}`)} onCancel={() => setEditing(null)} onSaved={done} onRemove={remove} />
+      ))}
 
       {standalone.length > 0 && (
         <section>
@@ -42,14 +66,32 @@ export default function Library() {
   )
 }
 
-function SeriesShelf({ series, books }: { series: Series; books: Book[] }) {
+function SeriesShelf({ series, books, universes, editing, onEdit, onCancel, onSaved, onRemove }: {
+  series: Series; books: Book[]; universes: Universe[]; editing: boolean
+  onEdit: () => void; onCancel: () => void; onSaved: () => void; onRemove: (path: string, question: string) => Promise<void>
+}) {
   const own = books.filter((b) => b.seriesId === series.id)
   return (
     <div className="card">
-      <div className="mb-3 flex items-baseline justify-between">
-        <h3 className="font-semibold">{series.title}</h3>
-        <a className="text-xs text-indigo-600 underline" href="#" onClick={(e) => { e.preventDefault(); void exportSeries(series) }}>Exporter le Bingo Book (Markdown)</a>
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="font-semibold">{series.title} <span className="text-xs font-normal text-stone-500">{WRITING_STATUSES.find((w) => w.value === series.writingStatus)?.label}</span></h3>
+        <div className="flex gap-3 text-xs">
+          <button className="text-indigo-600 underline" onClick={onEdit}>Modifier</button>
+          <button className="text-red-600 underline" onClick={() => void onRemove(`/api/catalog/series/${series.id}`, `Supprimer la série « ${series.title} » ?`)}>Supprimer</button>
+          <a className="text-indigo-600 underline" href="#" onClick={(e) => { e.preventDefault(); void exportSeries(series) }}>Exporter le Bingo Book (Markdown)</a>
+        </div>
       </div>
+      {editing && (
+        <div className="mb-3">
+          <EditForm initial={series} onCancel={onCancel} onSave={async (c) => { await patch(`/api/catalog/series/${series.id}`, c); onSaved() }}
+            fields={[
+              { key: 'title', label: 'Titre', required: true }, { key: 'genre', label: 'Genre' },
+              { key: 'writingStatus', label: 'Statut de rédaction', type: 'select', required: true, options: WRITING_STATUSES },
+              { key: 'universeId', label: 'Univers', type: 'select', options: universes.map((u) => ({ value: u.id, label: u.name })) },
+              { key: 'synopsis', label: 'Synopsis', type: 'textarea' }, { key: 'description', label: 'Description', type: 'textarea' },
+            ]} />
+        </div>
+      )}
       {series.synopsis && <p className="mb-3 text-sm text-stone-500">{series.synopsis}</p>}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">{own.map((b) => <BookCard key={b.id} book={b} />)}</div>
       {own.length === 0 && <p className="text-sm text-stone-500">Aucun tome.</p>}

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, del, post, put } from '../api'
+import { api, del, patch, post, put } from '../api'
 import { useApi } from '../hooks'
 import type { Rank } from '../types'
 
@@ -43,7 +43,18 @@ export default function Settings() {
         <h2 className="text-lg font-bold">Statistiques militaires</h2>
         {stats.data && (
           <>
-            <p className="text-sm">Indicateurs : {stats.data.indicators.map((i) => `${i.code} (${i.label})`).join(', ')}</p>
+            <div className="space-y-1 text-sm">
+              <div className="label">Indicateurs (renommables)</div>
+              <ul className="space-y-1">{stats.data.indicators.map((i) => (
+                <li key={i.code} className="flex items-center justify-between gap-2">
+                  <span><b>{i.code}</b> — {i.label}</span>
+                  <span className="flex gap-3 text-xs">
+                    <button className="text-indigo-600 underline" onClick={() => { const v = window.prompt('Nouveau nom', i.label); if (v?.trim()) void run(() => patch(`/api/characters/stats/system/indicators/${i.code}`, { label: v })) }}>Renommer</button>
+                    <button className="text-indigo-600 underline" onClick={() => { const v = window.prompt('Nouveau code court (2 à 8 lettres ou chiffres)', i.code); if (v?.trim()) void run(() => patch(`/api/characters/stats/system/indicators/${i.code}`, { code: v })) }}>Changer le code</button>
+                  </span>
+                </li>))}</ul>
+              <p className="text-xs text-stone-400">Les relevés déjà saisis suivent le nouveau nom.</p>
+            </div>
             <p className="text-sm">Limites : {stats.data.minValue} à {stats.data.maxValue ?? 'aucun plafond'}</p>
             <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); void run(() => api('/api/characters/stats/system/limits', { method: 'PUT', json: { maxValue: max ? Number(max) : null } })) }}>
               <div><label className="label">Plafond (vide = aucun)</label><input className="input w-32" type="number" value={max} onChange={(e) => setMax(e.target.value)} /></div>

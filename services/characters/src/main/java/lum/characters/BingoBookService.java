@@ -39,7 +39,8 @@ public class BingoBookService {
             new String[]{"departure", "Défection, départ ou décès éventuel"});
 
     /** Fenêtre temporelle : null = mode auteur (tout). */
-    public record AsOf(Integer year, Integer ordinal) {
+    public record AsOf(Integer year, Integer ordinal, boolean reader) {
+        public AsOf(Integer year, Integer ordinal) { this(year, ordinal, false); }
         Integer key() {
             return year == null ? null : year * 10000 + (ordinal == null ? 9999 : ordinal);
         }
@@ -73,7 +74,9 @@ public class BingoBookService {
                 .param("i", cid).param("w", ws).query().listOfRows();
         if (rows.isEmpty()) throw ApiException.notFound("Personnage");
         var c = rows.get(0);
-        String statusFilter = excludeRejected ? " and %s not in ('REJETE','SUGGESTION_IA')" : "";
+        // Mode lecteur : seuls les faits confirmés sont montrés (ni hypothèses, ni propositions, ni suggestions)
+        boolean reader = asOf != null && asOf.reader();
+        String statusFilter = reader ? " and %s = 'CONFIRME'" : excludeRejected ? " and %s not in ('REJETE','SUGGESTION_IA')" : "";
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", cid);
@@ -142,7 +145,7 @@ public class BingoBookService {
 
         // 6 à 9 : objets, spécialités, pouvoirs, techniques
         var weapons = filterDated(jdbc.sql(("""
-                select wp.name, wp.weapon_type as category, wp.description, o.validation_status,
+                select wp.name, wp.weapon_type as category, wp.description, o.validation_status, o.acquisition_mode, o.mastery_level,
                        f.year as f_year, f.label as f_label, f.sort_key as f_sort_key,
                        t.year as t_year, t.label as t_label, t.sort_key as t_sort_key
                 from weapon_ownership o join weapons wp on wp.id = o.weapon_id
@@ -152,10 +155,13 @@ public class BingoBookService {
         var specialties = jdbc.sql("select s.name from character_specialties cs join specialties s on s.id = cs.specialty_id where cs.character_id = :c order by s.name")
                 .param("c", cid).query(String.class).list();
         var powers = filterDated(jdbc.sql(("""
-                select p.name, p.description, cp.validation_status, f.year as f_year, f.label as f_label, f.sort_key as f_sort_key
+                select p.name, p.description, cp.validation_status, cp.mastery_level, cp.restrictions,
+                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key,
+                       t.year as t_year, t.label as t_label, t.sort_key as t_sort_key
                 from character_powers cp join powers p on p.id = cp.power_id left join narrative_dates f on f.id = cp.from_date_id
+                left join narrative_dates t on t.id = cp.lost_date_id
                 where cp.character_id = :c""" + statusFilter.formatted("cp.validation_status") + " order by f.sort_key nulls first, p.name"))
-                .param("c", cid).query().listOfRows(), k, false);
+                .param("c", cid).query().listOfRows(), k, true);
         var techniques = filterDated(jdbc.sql(("""
                 select t.name, t.description, t.category, t.is_ultimate, u.validation_status,
                        f.year as f_year, f.label as f_label, f.sort_key as f_sort_key
@@ -164,27 +170,61 @@ public class BingoBookService {
                 .param("c", cid).query().listOfRows(), k, false);
 
         // 10 et 11 : relevés et états physiques
-        Map<String, Object> stats = statistics(ws, cid, k, excludeRejected);
+        Map<String, Object> stats = statistics(ws, cid, k, excludeRejected, reader);
         @SuppressWarnings("unchecked")
         var snapshots = (List<Map<String, Object>>) stats.get("snapshots");
         List<Map<String, Object>> injuries = new ArrayList<>();
         for (var s : snapshots) {
             if (s.get("physicalState") == null) continue;
-            injuries.add(Map.of("date", s.get("date"), "state", s.get("physicalState")));
+            Map<String, Object> st = new LinkedHashMap<>();
+            st.put("kind", "ETAT");
+            st.put("date", s.get("date"));
+            st.put("state", s.get("physicalState"));
+            injuries.add(st);
         }
+        // Blessures saisies dans leur propre registre
+        for (var r : jdbc.sql(("""
+                select i.injury_type, i.location, i.severity, i.consequences, i.treatment, i.permanent_effects, i.validation_status,
+                       h.id as healer_id, h.display_name as healer,
+                       d.year as d_year, d.label as d_label, d.sort_key as d_sort_key,
+                       x.year as x_year, x.label as x_label, x.sort_key as x_sort_key
+                from injuries i left join narrative_dates d on d.id = i.date_id left join narrative_dates x on x.id = i.healed_date_id
+                left join characters h on h.id = i.healer_id and h.deleted_at is null
+                where i.character_id = :c""" + statusFilter.formatted("i.validation_status") + " order by d.sort_key nulls first"))
+                .param("c", cid).query().listOfRows()) {
+            if (!visible(r.get("d_sort_key"), k)) continue;
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("kind", "BLESSURE");
+            v.put("date", date(r, "d_"));
+            StringBuilder state = new StringBuilder((String) r.get("injury_type"));
+            if (r.get("location") != null) state.append(" — ").append(r.get("location"));
+            v.put("state", state.toString());
+            v.put("severity", r.get("severity"));
+            // La guérison n'est connue qu'à partir de sa date
+            v.put("healedDate", visible(r.get("x_sort_key"), k) ? date(r, "x_") : null);
+            v.put("healer", r.get("healer"));
+            v.put("healerId", r.get("healer_id"));
+            v.put("consequences", r.get("consequences"));
+            v.put("treatment", r.get("treatment"));
+            v.put("permanentEffects", r.get("permanent_effects"));
+            v.put("validationStatus", r.get("validation_status"));
+            injuries.add(v);
+        }
+        injuries.sort(Comparator.comparing((Map<String, Object> m) -> m.get("date") == null ? Integer.MIN_VALUE
+                : ((Number) ((Map<?, ?>) m.get("date")).get("sortKey")).intValue()));
 
         // 12 : événements (participations directes + événements des relevés)
         var events = new ArrayList<Map<String, Object>>();
         for (var e : jdbc.sql("""
                 select e.name, e.category, p.role, e.validation_status, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key
                 from event_participants p join events e on e.id = p.event_id left join narrative_dates d on d.id = e.date_id
-                where p.character_id = :c and e.category not in ('DECES','DEFECTION','DEPART','RETOUR')
+                where p.character_id = :c and e.category not in (@LIFE@)
                 union
                 select distinct e.name, e.category, s.role_in_event as role, e.validation_status, d.year, d.label, d.sort_key
                 from stat_snapshots s join events e on e.id = s.event_id left join narrative_dates d on d.id = e.date_id
                 where s.character_id = :c
                 order by d_sort_key nulls first
-                """).param("c", cid).query().listOfRows()) {
+                """.replace("@LIFE@", FactsService.LIFE_SQL)).param("c", cid).query().listOfRows()) {
             if (!visible(e.get("d_sort_key"), k)) continue;
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("name", e.get("name"));
@@ -221,8 +261,8 @@ public class BingoBookService {
         for (var e : jdbc.sql("""
                 select e.name, e.category, e.description, e.validation_status, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key
                 from event_participants p join events e on e.id = p.event_id left join narrative_dates d on d.id = e.date_id
-                where p.character_id = :c and e.category in ('DECES','DEFECTION','DEPART','RETOUR') order by d.sort_key nulls first
-                """).param("c", cid).query().listOfRows()) {
+                where p.character_id = :c and e.category in (@LIFE@) order by d.sort_key nulls first
+                """.replace("@LIFE@", FactsService.LIFE_SQL)).param("c", cid).query().listOfRows()) {
             if (!visible(e.get("d_sort_key"), k)) continue;
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("category", e.get("category"));
@@ -235,6 +275,10 @@ public class BingoBookService {
                 case "DECES" -> "DECEDE";
                 case "DEFECTION" -> "DESERTEUR";
                 case "DEPART" -> "PARTI";
+                case "DISPARITION" -> "DISPARU";
+                case "MORT_PRESUMEE" -> "PRESUME_MORT";
+                case "RESURRECTION" -> "RESSUSCITE";
+                case "RETRAIT" -> "RETIRE";
                 default -> "VIVANT";
             };
         }
@@ -309,6 +353,10 @@ public class BingoBookService {
 
     /** Relevés triés, moyennes, dernier relevé, meilleur relevé annuel, maximums et moyennes annuelles. */
     public Map<String, Object> statistics(UUID ws, UUID cid, Integer k, boolean excludeRejected) {
+        return statistics(ws, cid, k, excludeRejected, false);
+    }
+
+    public Map<String, Object> statistics(UUID ws, UUID cid, Integer k, boolean excludeRejected, boolean confirmedOnly) {
         UUID sys = defaults.statSystem(ws);
         List<String> codes = jdbc.sql("select code from stat_indicators where stat_system_id = :s order by position").param("s", sys).query(String.class).list();
         var snaps = jdbc.sql("""
@@ -332,6 +380,7 @@ public class BingoBookService {
             if (!visible(s.get("d_sort_key"), k)) continue;
             String st = (String) s.get("validation_status");
             if (excludeRejected && ("REJETE".equals(st) || "SUGGESTION_IA".equals(st))) continue;
+            if (confirmedOnly && !"CONFIRME".equals(st)) continue;
             Map<String, BigDecimal> vals = bySnap.getOrDefault(s.get("id"), Map.of());
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("id", s.get("id"));

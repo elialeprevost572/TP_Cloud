@@ -25,34 +25,48 @@ public class Defaults {
         return out;
     }
 
+    /**
+     * Échelle de rangs par défaut de l'espace, créée à la première demande. La création est une seule instruction SQL
+     * (système et rangs ensemble) protégée par un index d'unicité : plusieurs requêtes simultanées sur un espace neuf
+     * n'en créent qu'une, et personne ne voit un système sans ses rangs.
+     */
     public UUID rankingSystem(UUID ws) {
-        var id = jdbc.sql("select id from ranking_systems where workspace_id = :w and is_default").param("w", ws).query(UUID.class).optional();
-        if (id.isPresent()) return id.get();
-        UUID sys = UUID.randomUUID();
-        jdbc.sql("insert into ranking_systems(id, workspace_id, name, is_default) values (:i,:w,'Échelle par défaut',true)")
-                .param("i", sys).param("w", ws).update();
-        int pos = 10;
-        for (String code : defaultRankCodes()) {
-            jdbc.sql("insert into ranks(id, ranking_system_id, code, position) values (:i,:s,:c,:p)")
-                    .param("i", UUID.randomUUID()).param("s", sys).param("c", code).param("p", pos).update();
-            pos += 10;
-        }
-        return sys;
+        return existing("ranking_systems", ws).orElseGet(() -> {
+            StringBuilder codes = new StringBuilder();
+            int pos = 10;
+            for (String code : defaultRankCodes()) { codes.append(codes.length() == 0 ? "" : ",").append("('").append(code).append("',").append(pos).append(')'); pos += 10; }
+            jdbc.sql("""
+                    with s as (
+                      insert into ranking_systems(id, workspace_id, name, is_default) values (:i, :w, 'Échelle par défaut', true)
+                      on conflict do nothing returning id)
+                    insert into ranks(id, ranking_system_id, code, position)
+                    select gen_random_uuid(), s.id, c.code, c.pos from s, (values %s) as c(code, pos)
+                    """.formatted(codes)).param("i", UUID.randomUUID()).param("w", ws).update();
+            return existing("ranking_systems", ws).orElseThrow();
+        });
     }
 
+    /** Système de statistiques par défaut (FOR, VIT, TEC, POU, END), sans plafond. Même principe de création atomique. */
     public UUID statSystem(UUID ws) {
-        var id = jdbc.sql("select id from stat_systems where workspace_id = :w and is_default").param("w", ws).query(UUID.class).optional();
-        if (id.isPresent()) return id.get();
-        UUID sys = UUID.randomUUID();
-        // max_value null : aucun plafond (certains personnages dépassent 100)
-        jdbc.sql("insert into stat_systems(id, workspace_id, name, min_value, max_value, is_default) values (:i,:w,'Bingo Book',0,null,true)")
-                .param("i", sys).param("w", ws).update();
-        int pos = 1;
-        for (String[] s : STATS) {
-            jdbc.sql("insert into stat_indicators(id, stat_system_id, code, label, position) values (:i,:s,:c,:l,:p)")
-                    .param("i", UUID.randomUUID()).param("s", sys).param("c", s[0]).param("l", s[1]).param("p", pos++).update();
-        }
-        return sys;
+        return existing("stat_systems", ws).orElseGet(() -> {
+            StringBuilder inds = new StringBuilder();
+            int pos = 1;
+            for (String[] st : STATS) { inds.append(inds.length() == 0 ? "" : ",").append("('").append(st[0]).append("','").append(st[1]).append("',").append(pos++).append(')'); }
+            // max_value null : aucun plafond (certains personnages dépassent 100)
+            jdbc.sql("""
+                    with s as (
+                      insert into stat_systems(id, workspace_id, name, min_value, max_value, is_default) values (:i, :w, 'Bingo Book', 0, null, true)
+                      on conflict do nothing returning id)
+                    insert into stat_indicators(id, stat_system_id, code, label, position)
+                    select gen_random_uuid(), s.id, c.code, c.label, c.pos from s, (values %s) as c(code, label, pos)
+                    """.formatted(inds)).param("i", UUID.randomUUID()).param("w", ws).update();
+            return existing("stat_systems", ws).orElseThrow();
+        });
+    }
+
+    /** Le système par défaut de l'espace, s'il existe (les noms de table viennent du code, jamais d'une requête). */
+    private java.util.Optional<UUID> existing(String table, UUID ws) {
+        return jdbc.sql("select id from " + table + " where workspace_id = :w and is_default").param("w", ws).query(UUID.class).optional();
     }
 
     public UUID rankId(UUID ws, String code) {

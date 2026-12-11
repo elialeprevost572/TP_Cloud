@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import lum.common.ApiException;
+import lum.common.Patches;
+import lum.common.Patches.Col;
 import lum.common.Text;
 import lum.common.WorkspaceContext;
 import org.springframework.http.HttpStatus;
@@ -32,12 +34,16 @@ public class CharacterController {
     record AliasView(UUID id, String value, String category, String source, boolean isActive) {}
     record BookLink(UUID bookId, UUID seriesId, String linkType) {}
     record CharacterDetail(UUID id, String displayName, String gender, String species, Integer birthYear, int importance,
-                           String description, UUID originUniverseId, List<AliasGenerator.Name> names,
-                           List<AliasView> aliases, List<BookLink> books) {}
+                           String description, UUID originUniverseId, String origin, String familyNote,
+                           List<AliasGenerator.Name> names, List<AliasView> aliases, List<BookLink> books, String finalSituation) {}
     record CreateBody(String displayName, List<AliasGenerator.Name> names, List<AliasGenerator.Alias> aliases,
-                      String gender, String species, Integer birthYear, Integer importance, String description, UUID originUniverseId) {}
-    record PatchBody(String description, String gender, String species, Integer birthYear, Integer importance,
-                     List<AliasGenerator.Name> names) {}
+                      String gender, String species, Integer birthYear, Integer importance, String description, UUID originUniverseId,
+                      String origin, String familyNote, List<BookLinkBody> books) {}
+    // Champs modifiables (clé JSON → colonne). Un champ absent n'est pas touché ; un champ à null est vidé.
+    private static final Map<String, Col> PATCH_COLS = Map.of(
+            "description", Col.text("description"), "gender", Col.text("gender"), "species", Col.text("species"),
+            "origin", Col.text("origin"), "familyNote", Col.text("family_note"), "finalSituation", Col.text("final_situation"), "birthYear", Col.integer("birth_year"),
+            "importance", Col.requiredInteger("importance"));
     record AliasBody(@NotBlank @Size(max = 200) String value, String category) {}
     record BookLinkBody(UUID bookId, UUID seriesId, String linkType) {}
     record AppearanceView(UUID id, UUID chapterId, UUID bookId, int importance, String description, int mentionCount,
@@ -54,7 +60,9 @@ public class CharacterController {
     private final CharacterService service;
     private final DictionaryPublisher dictionary;
 
-    public CharacterController(JdbcClient jdbc, CharacterService service, DictionaryPublisher dictionary) {
+    private final ScopeService scopes;
+    public CharacterController(JdbcClient jdbc, CharacterService service, DictionaryPublisher dictionary, ScopeService scopes) {
+        this.scopes = scopes;
         this.jdbc = jdbc;
         this.service = service;
         this.dictionary = dictionary;
@@ -62,70 +70,87 @@ public class CharacterController {
 
     @GetMapping
     public List<CharacterSummary> list(@RequestParam(required = false) String q, @RequestParam(required = false) UUID seriesId,
-                                       @RequestParam(required = false) UUID bookId) {
+                                       @RequestParam(required = false) UUID bookId, @RequestParam(required = false) List<UUID> chapterIds,
+                                       @RequestParam(required = false) UUID organizationId,
+                                       @RequestParam(name = "as_of", required = false) Integer year,
+                                       @RequestParam(name = "as_of_ordinal", required = false) Integer ordinal) {
         UUID w = WorkspaceContext.require().workspaceId();
         String nq = q == null || q.isBlank() ? null : "%" + Text.normalize(q) + "%";
         // Recherche insensible à la casse et aux accents : on compare aux noms et alias normalisés.
-        return jdbc.sql(SUMMARY + """
+        var all = jdbc.sql(SUMMARY + """
                 where c.workspace_id = :w and c.deleted_at is null
                   and (cast(:q as text) is null or c.normalized_name like :q
                        or exists (select 1 from character_aliases a where a.character_id = c.id and a.normalized_value like :q))
-                  and (cast(:s as uuid) is null or exists (select 1 from character_books b where b.character_id = c.id and b.series_id = :s))
-                  and (cast(:b as uuid) is null or exists (select 1 from character_books b where b.character_id = c.id and b.book_id = :b))
                 order by first_name, c.display_name
-                """).param("w", w).param("q", nq).param("s", seriesId).param("b", bookId).query(CharacterSummary.class).list();
+                """).param("w", w).param("q", nq).query(CharacterSummary.class).list();
+        var in = scopes.characterIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, organizationId, year == null ? null : year * 10000 + (ordinal == null ? 9999 : ordinal)));
+        return in == null ? all : all.stream().filter(c -> in.contains(c.id())).toList();
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
     public CharacterDetail create(@RequestBody CreateBody b) {
         UUID w = WorkspaceContext.requireWrite().workspaceId();
         UUID id = service.create(w, new CharacterService.CreateRequest(b.displayName(), b.names(), b.aliases(), b.gender(),
-                b.species(), b.birthYear(), b.importance(), b.description(), b.originUniverseId()), true);
+                b.species(), b.birthYear(), b.importance(), b.description(), b.originUniverseId(), b.origin(), b.familyNote()), true);
+        if (b.books() != null) for (var link : b.books()) link(w, id, link);
         return get(id);
     }
 
     @GetMapping("/{id}")
     public CharacterDetail get(@PathVariable UUID id) {
         UUID w = WorkspaceContext.require().workspaceId();
-        var c = jdbc.sql("select display_name, gender, species, birth_year, importance, description, origin_universe_id from characters where id = :i and workspace_id = :w and deleted_at is null")
+        var c = jdbc.sql("select display_name, gender, species, birth_year, importance, description, origin_universe_id, origin, family_note, final_situation from characters where id = :i and workspace_id = :w and deleted_at is null")
                 .param("i", id).param("w", w).query().listOfRows();
         if (c.isEmpty()) throw ApiException.notFound("Personnage");
         var r = c.get(0);
         return new CharacterDetail(id, (String) r.get("display_name"), (String) r.get("gender"), (String) r.get("species"),
                 (Integer) r.get("birth_year"), (Integer) r.get("importance"), (String) r.get("description"),
-                (UUID) r.get("origin_universe_id"), service.names(id),
+                (UUID) r.get("origin_universe_id"), (String) r.get("origin"), (String) r.get("family_note"), service.names(id),
                 jdbc.sql("select id, value, category, source, is_active from character_aliases where character_id = :c order by value").param("c", id).query(AliasView.class).list(),
-                jdbc.sql("select book_id, series_id, link_type from character_books where character_id = :c").param("c", id).query(BookLink.class).list());
+                jdbc.sql("select book_id, series_id, link_type from character_books where character_id = :c").param("c", id).query(BookLink.class).list(),
+                (String) r.get("final_situation"));
     }
 
+    /** Modification partielle : seuls les champs présents changent. « names » remplace tous les noms et régénère les alias issus des noms. */
     @PatchMapping("/{id}")
     @Transactional
-    public CharacterDetail patch(@PathVariable UUID id, @RequestBody PatchBody p) {
+    public CharacterDetail patch(@PathVariable UUID id, @RequestBody Map<String, Object> body) {
         UUID w = WorkspaceContext.requireWrite().workspaceId();
         service.requireExists(w, id);
-        jdbc.sql("""
-                update characters set description = coalesce(:d, description), gender = coalesce(:g, gender),
-                  species = coalesce(:s, species), birth_year = coalesce(:b, birth_year), importance = coalesce(:i, importance),
-                  updated_at = now() where id = :id
-                """).param("d", p.description()).param("g", p.gender()).param("s", p.species()).param("b", p.birthYear())
-                .param("i", p.importance()).param("id", id).update();
-        if (p.names() != null && !p.names().isEmpty()) {
+        Map<String, Object> fields = new java.util.LinkedHashMap<>(body);
+        Object rawNames = fields.remove("names");
+        var values = Patches.parse(fields, PATCH_COLS);
+        if (values.containsKey("importance")) CharacterService.checkImportance((Integer) values.get("importance"));
+        Patches.apply(jdbc, "characters", true, id, w, values, PATCH_COLS);
+        if (rawNames != null) {
+            List<AliasGenerator.Name> names = CharacterService.cleanNames(parseNames(rawNames), true);
             jdbc.sql("delete from character_names where character_id = :c").param("c", id).update();
             int[] pos = new int[3];
-            for (var n : p.names()) {
-                int k = List.of("PRENOM", "DEUXIEME_PRENOM", "NOM").indexOf(n.kind());
-                if (k < 0) throw ApiException.badRequest("Type de nom invalide : " + n.kind());
+            for (var n : names) {
                 jdbc.sql("insert into character_names(id, character_id, kind, value, position) values (:i,:c,:k,:v,:p)")
-                        .param("i", UUID.randomUUID()).param("c", id).param("k", n.kind()).param("v", n.value().strip()).param("p", ++pos[k]).update();
+                        .param("i", UUID.randomUUID()).param("c", id).param("k", n.kind()).param("v", n.value())
+                        .param("p", ++pos[CharacterService.NAME_KINDS.indexOf(n.kind())]).update();
             }
-            String display = AliasGenerator.displayName(p.names());
-            jdbc.sql("update characters set display_name = :d, normalized_name = :n where id = :i")
+            String display = AliasGenerator.displayName(names);
+            jdbc.sql("update characters set display_name = :d, normalized_name = :n, updated_at = now() where id = :i")
                     .param("d", display).param("n", Text.normalize(display)).param("i", id).update();
-            service.syncNameAliases(w, id, p.names(), display);
+            service.syncNameAliases(w, id, names, display);
         }
         dictionary.publish(w, id);
         return get(id);
+    }
+
+    private static List<AliasGenerator.Name> parseNames(Object raw) {
+        if (!(raw instanceof List<?> list)) throw ApiException.badRequest("« names » doit être une liste");
+        List<AliasGenerator.Name> out = new java.util.ArrayList<>();
+        for (Object o : list) {
+            if (!(o instanceof Map<?, ?> m)) throw ApiException.badRequest("Chaque nom doit avoir un type et une valeur");
+            out.add(new AliasGenerator.Name(m.get("kind") == null ? null : m.get("kind").toString(),
+                    m.get("value") == null ? null : m.get("value").toString()));
+        }
+        return out;
     }
 
     /** Suppression logique : l'identité et l'historique restent en base. */
@@ -160,13 +185,8 @@ public class CharacterController {
         dictionary.publish(w, id);
     }
 
-    /** Un personnage n'est jamais dupliqué : on le rattache à plusieurs livres. */
-    @PostMapping("/{id}/books")
-    @ResponseStatus(HttpStatus.CREATED)
-    public CharacterDetail linkBook(@PathVariable UUID id, @RequestBody BookLinkBody b) {
-        UUID w = WorkspaceContext.requireWrite().workspaceId();
-        service.requireExists(w, id);
-        if (b.bookId() == null) throw ApiException.badRequest("bookId requis");
+    private void link(UUID w, UUID id, BookLinkBody b) {
+        if (b == null || b.bookId() == null) throw ApiException.badRequest("bookId requis");
         String type = b.linkType() == null ? "MEMBER" : b.linkType();
         if (!type.equals("MEMBER") && !type.equals("MENTIONED")) throw ApiException.badRequest("linkType invalide");
         jdbc.sql("""
@@ -174,7 +194,28 @@ public class CharacterController {
                 on conflict (character_id, book_id) do update set link_type = excluded.link_type,
                   series_id = coalesce(excluded.series_id, character_books.series_id)
                 """).param("c", id).param("w", w).param("b", b.bookId()).param("s", b.seriesId()).param("t", type).update();
+    }
+
+    /** Un personnage n'est jamais dupliqué : on le rattache à plusieurs livres. */
+    @PostMapping("/{id}/books")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
+    public CharacterDetail linkBook(@PathVariable UUID id, @RequestBody BookLinkBody b) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        service.requireExists(w, id);
+        link(w, id, b);
         return get(id);
+    }
+
+    /** Détache le personnage d'un livre ; le personnage et ses apparitions restent. */
+    @DeleteMapping("/{id}/books/{bookId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void unlinkBook(@PathVariable UUID id, @PathVariable UUID bookId) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        service.requireExists(w, id);
+        if (jdbc.sql("delete from character_books where character_id = :c and book_id = :b and workspace_id = :w")
+                .param("c", id).param("b", bookId).param("w", w).update() == 0) throw ApiException.notFound("Rattachement");
     }
 
     @GetMapping("/dictionary")
@@ -214,8 +255,8 @@ public class CharacterController {
 
     // ---- Listes par série et par livre (routes du cahier des charges)
     @GetMapping("/by-series/{seriesId}")
-    public List<CharacterSummary> bySeries(@PathVariable UUID seriesId) { return list(null, seriesId, null); }
+    public List<CharacterSummary> bySeries(@PathVariable UUID seriesId) { return list(null, seriesId, null, null, null, null, null); }
 
     @GetMapping("/by-book/{bookId}")
-    public List<CharacterSummary> byBook(@PathVariable UUID bookId) { return list(null, null, bookId); }
+    public List<CharacterSummary> byBook(@PathVariable UUID bookId) { return list(null, null, bookId, null, null, null, null); }
 }

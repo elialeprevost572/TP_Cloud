@@ -16,5 +16,6 @@ dist/
 .run/
 __pycache__/
 *.pyc
-seed/rapport-import.md
-bundle.json
+
+.keys/
+backups/

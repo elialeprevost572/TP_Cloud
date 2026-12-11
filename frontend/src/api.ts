@@ -25,16 +25,38 @@ export const session = {
   },
 }
 
-async function refresh(): Promise<boolean> {
+type RefreshResult = 'ok' | 'rejected' | 'unavailable'
+let refreshing: Promise<RefreshResult> | null = null
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * Renouvelle la session. Plusieurs requêtes qui expirent ensemble partagent un seul renouvellement.
+ * « rejected » : le serveur refuse le jeton (expiré pour de bon, compte supprimé) → il faut se reconnecter.
+ * « unavailable » : coupure passagère (veille de l'ordinateur, service qui redémarre) → on réessaie, et on garde la session.
+ */
+function refresh(): Promise<RefreshResult> {
+  if (!refreshing) refreshing = doRefresh().finally(() => { refreshing = null })
+  return refreshing
+}
+
+async function doRefresh(): Promise<RefreshResult> {
   const token = localStorage.getItem(REFRESH)
-  if (!token) return false
-  const r = await fetch('/api/catalog/auth/refresh', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken: token }),
-  })
-  if (!r.ok) return false
-  const t = await r.json()
-  session.setTokens(t.accessToken, t.refreshToken)
-  return true
+  if (!token) return 'rejected'
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const r = await fetch('/api/catalog/auth/refresh', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken: token }),
+      })
+      if (r.ok) {
+        const t = await r.json()
+        session.setTokens(t.accessToken, t.refreshToken)
+        return 'ok'
+      }
+      if (r.status === 401 || r.status === 403) return 'rejected'
+    } catch { /* réseau indisponible : on réessaie */ }
+    await wait(700 * (attempt + 1))
+  }
+  return 'unavailable'
 }
 
 export async function api<T = unknown>(path: string, init: RequestInit & { json?: unknown } = {}, retry = true): Promise<T> {
@@ -42,8 +64,19 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   if (init.json !== undefined) headers.set('Content-Type', 'application/json')
   if (session.access) headers.set('Authorization', `Bearer ${session.access}`)
   if (session.workspace) headers.set('X-Workspace-Id', session.workspace)
+  const used = session.access
   const r = await fetch(path, { ...init, headers, body: init.json !== undefined ? JSON.stringify(init.json) : init.body })
-  if (r.status === 401 && retry && (await refresh())) return api<T>(path, init, false)
+  if (r.status === 401 && retry) {
+    // Une autre requête a déjà renouvelé la session pendant que celle-ci était en vol : on réessaie avec le nouveau jeton.
+    if (session.access && session.access !== used) return api<T>(path, init, false)
+    const result = await refresh()
+    if (result === 'ok') return api<T>(path, init, false)
+    if (result === 'unavailable') throw new ApiError(503, 'Le serveur ne répond pas pour le moment. Réessayez dans un instant : votre session est conservée.')
+  }
+  if (r.status === 401 && !retry) {
+    // Session renouvelée mais refusée par un service : problème côté serveur, pas une session perdue. On ne déconnecte pas.
+    throw new ApiError(401, 'Un service a refusé la session. Rechargez la page ; si cela persiste, redémarrez l’application.')
+  }
   if (r.status === 401) {
     session.clear()
     window.location.href = '/login'

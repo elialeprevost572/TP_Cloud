@@ -21,11 +21,13 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -138,6 +140,36 @@ public class FactsController {
         return statSystem();
     }
 
+    /**
+     * Renomme un indicateur (code court et/ou libellé). Les relevés sont rattachés à l'indicateur lui-même : aucune valeur n'est touchée.
+     * Le nombre d'indicateurs ne change pas : une moyenne n'est calculée que si toutes les valeurs sont connues.
+     */
+    @PatchMapping("/stats/system/indicators/{code}")
+    @Transactional
+    public StatSystemView renameIndicator(@PathVariable String code, @RequestBody Map<String, String> body) {
+        UUID sys = defaults.statSystem(WorkspaceContext.requireWrite().workspaceId());
+        var current = jdbc.sql("select id from stat_indicators where stat_system_id = :s and code = :c").param("s", sys).param("c", code).query(UUID.class).optional()
+                .orElseThrow(() -> ApiException.notFound("Indicateur"));
+        for (var e : body.entrySet()) {
+            String v = e.getValue() == null ? "" : e.getValue().strip();
+            switch (e.getKey()) {
+                case "code" -> {
+                    v = v.toUpperCase();
+                    if (!v.matches("[A-Z0-9]{2,8}")) throw ApiException.badRequest("Le code est de 2 à 8 lettres ou chiffres");
+                    if (!v.equals(code) && jdbc.sql("select count(*) from stat_indicators where stat_system_id = :s and code = :c").param("s", sys).param("c", v).query(Long.class).single() > 0)
+                        throw new ApiException(HttpStatus.CONFLICT, "Le code « " + v + " » est déjà pris");
+                    jdbc.sql("update stat_indicators set code = :c where id = :i").param("c", v).param("i", current).update();
+                }
+                case "label" -> {
+                    if (v.isEmpty()) throw ApiException.badRequest("Le nom ne peut pas être vide");
+                    jdbc.sql("update stat_indicators set label = :l where id = :i").param("l", v).param("i", current).update();
+                }
+                default -> throw ApiException.badRequest("Champ modifiable : code ou label");
+            }
+        }
+        return statSystem();
+    }
+
     // ---- Faits d'un personnage
     @PostMapping("/{id}/ranks")
     @ResponseStatus(HttpStatus.CREATED)
@@ -145,6 +177,36 @@ public class FactsController {
         UUID w = WorkspaceContext.requireWrite().workspaceId();
         characters.requireExists(w, id);
         return Map.of("id", facts.addRank(w, id, new RankIn(r.code(), r.date(), r.status(), r.comment())));
+    }
+
+    @GetMapping("/{id}/ranks")
+    public List<Map<String, Object>> characterRanks(@PathVariable UUID id) {
+        UUID w = WorkspaceContext.require().workspaceId();
+        characters.requireExists(w, id);
+        return facts.rankEntries(w, id);
+    }
+
+    @PatchMapping("/{id}/ranks/{entryId}")
+    public List<Map<String, Object>> updateCharacterRank(@PathVariable UUID id, @PathVariable UUID entryId, @RequestBody Map<String, Object> body) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        characters.requireExists(w, id);
+        facts.updateRank(w, id, entryId, body);
+        return facts.rankEntries(w, id);
+    }
+
+    @DeleteMapping("/{id}/ranks/{entryId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void deleteCharacterRank(@PathVariable UUID id, @PathVariable UUID entryId) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        characters.requireExists(w, id);
+        if (jdbc.sql("delete from character_rank_history where id = :i and character_id = :c and workspace_id = :w")
+                .param("i", entryId).param("c", id).param("w", w).update() == 0) throw ApiException.notFound("Rang du personnage");
+    }
+
+    @PatchMapping("/snapshots/{snapshotId}")
+    public void updateSnapshot(@PathVariable UUID snapshotId, @RequestBody Map<String, Object> body) {
+        facts.updateSnapshot(WorkspaceContext.requireWrite().workspaceId(), snapshotId, body);
     }
 
     @PostMapping("/{id}/snapshots")
@@ -170,6 +232,37 @@ public class FactsController {
         UUID w = WorkspaceContext.requireWrite().workspaceId();
         characters.requireExists(w, id);
         facts.addMembership(w, id, m);
+    }
+
+    @PatchMapping("/{id}/memberships/{membershipId}")
+    public void updateMembership(@PathVariable UUID id, @PathVariable UUID membershipId, @RequestBody Map<String, Object> body) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        characters.requireExists(w, id);
+        facts.updateMembership(w, id, membershipId, body);
+    }
+
+    @GetMapping("/{id}/commands")
+    public List<Map<String, Object>> commands(@PathVariable UUID id) {
+        UUID w = WorkspaceContext.require().workspaceId();
+        characters.requireExists(w, id);
+        return facts.commands(w, id);
+    }
+
+    @PatchMapping("/{id}/commands/{commandId}")
+    public void updateCommand(@PathVariable UUID id, @PathVariable UUID commandId, @RequestBody Map<String, Object> body) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        characters.requireExists(w, id);
+        facts.updateCommand(w, id, commandId, body);
+    }
+
+    @DeleteMapping("/{id}/commands/{commandId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void deleteCommand(@PathVariable UUID id, @PathVariable UUID commandId) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        characters.requireExists(w, id);
+        if (jdbc.sql("delete from command_positions where id = :i and character_id = :c and workspace_id = :w")
+                .param("i", commandId).param("c", id).param("w", w).update() == 0) throw ApiException.notFound("Commandement");
     }
 
     @PostMapping("/{id}/commands")
@@ -205,5 +298,99 @@ public class FactsController {
         characters.requireExists(w, id);
         characters.requireExists(w, r.rescuerId());
         facts.addRescue(w, id, r);
+    }
+
+    private static Map<String, Object> dateOf(Map<String, Object> row, String prefix) {
+        if (row.get(prefix + "year") == null) return null;
+        Map<String, Object> d = new java.util.LinkedHashMap<>();
+        d.put("year", row.get(prefix + "year"));
+        d.put("label", row.get(prefix + "label"));
+        return d;
+    }
+
+    /** Appartenances et filiations d'un personnage (kind = AFFILIATION ou PARENT ; sans filtre : toutes). */
+    @GetMapping("/{id}/memberships")
+    public List<Map<String, Object>> memberships(@PathVariable UUID id, @RequestParam(required = false) String kind) {
+        UUID w = WorkspaceContext.require().workspaceId();
+        characters.requireExists(w, id);
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (var r : jdbc.sql("""
+                select m.id, m.relation_kind, m.role, m.validation_status, m.comment, o.id as org_id, o.name as organization, o.org_type,
+                       f.year as f_year, f.label as f_label, t.year as t_year, t.label as t_label
+                from organization_memberships m join organizations o on o.id = m.organization_id
+                left join narrative_dates f on f.id = m.from_date_id left join narrative_dates t on t.id = m.to_date_id
+                where m.character_id = :c and m.workspace_id = :w and (cast(:k as text) is null or m.relation_kind = :k)
+                order by f.sort_key nulls first, o.name
+                """).param("c", id).param("w", w).param("k", kind).query().listOfRows()) {
+            Map<String, Object> v = new java.util.LinkedHashMap<>();
+            v.put("id", r.get("id"));
+            v.put("relationKind", r.get("relation_kind"));
+            v.put("organizationId", r.get("org_id"));
+            v.put("organization", r.get("organization"));
+            v.put("orgType", r.get("org_type"));
+            v.put("role", r.get("role"));
+            v.put("from", dateOf(r, "f_"));
+            v.put("to", dateOf(r, "t_"));
+            v.put("validationStatus", r.get("validation_status"));
+            v.put("comment", r.get("comment"));
+            out.add(v);
+        }
+        return out;
+    }
+
+    @DeleteMapping("/{id}/memberships/{membershipId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void deleteMembership(@PathVariable UUID id, @PathVariable UUID membershipId) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        characters.requireExists(w, id);
+        if (jdbc.sql("delete from organization_memberships where id = :m and character_id = :c and workspace_id = :w")
+                .param("m", membershipId).param("c", id).param("w", w).update() == 0) throw ApiException.notFound("Appartenance");
+    }
+
+    /** Changements de statut narratif (décès, défection, disparition…), dans l'ordre du récit. */
+    @GetMapping("/{id}/life-events")
+    public List<Map<String, Object>> lifeEvents(@PathVariable UUID id) {
+        UUID w = WorkspaceContext.require().workspaceId();
+        characters.requireExists(w, id);
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (var r : jdbc.sql("""
+                select e.id, e.name, e.category, e.description, e.validation_status, d.year as d_year, d.label as d_label
+                from event_participants p join events e on e.id = p.event_id left join narrative_dates d on d.id = e.date_id
+                where p.character_id = :c and e.workspace_id = :w and e.category in (@LIFE@)
+                order by d.sort_key nulls first, e.name
+                """.replace("@LIFE@", FactsService.LIFE_SQL)).param("c", id).param("w", w).query().listOfRows()) {
+            Map<String, Object> v = new java.util.LinkedHashMap<>();
+            v.put("id", r.get("id"));
+            v.put("category", r.get("category"));
+            v.put("name", r.get("name"));
+            v.put("comment", r.get("description"));
+            v.put("date", dateOf(r, "d_"));
+            v.put("validationStatus", r.get("validation_status"));
+            out.add(v);
+        }
+        return out;
+    }
+
+    /** Retire le personnage d'un changement de statut ; l'événement disparaît s'il n'a plus aucun lien. */
+    @DeleteMapping("/{id}/life-events/{eventId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void deleteLifeEvent(@PathVariable UUID id, @PathVariable UUID eventId) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        characters.requireExists(w, id);
+        int n = jdbc.sql(("""
+                delete from event_participants p using events e
+                where p.event_id = e.id and p.event_id = :e and p.character_id = :c and e.workspace_id = :w
+                  and e.category in (@LIFE@)
+                """).replace("@LIFE@", FactsService.LIFE_SQL)).param("e", eventId).param("c", id).param("w", w).update();
+        if (n == 0) throw ApiException.notFound("Changement de statut");
+        jdbc.sql("""
+                delete from events e where e.id = :e
+                  and not exists (select 1 from event_participants p where p.event_id = e.id)
+                  and not exists (select 1 from stat_snapshots s where s.event_id = e.id)
+                  and not exists (select 1 from rescues r where r.event_id = e.id)
+                  and not exists (select 1 from character_rank_history h where h.event_id = e.id)
+                """).param("e", eventId).update();
     }
 }

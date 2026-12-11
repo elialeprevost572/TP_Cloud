@@ -20,9 +20,14 @@ public class Dates {
         if (existing.isPresent()) return existing.get();
         int ord = ordinal == null ? 0 : ordinal;
         UUID id = UUID.randomUUID();
-        jdbc.sql("insert into narrative_dates(id, workspace_id, year, precision, label, ordinal, sort_key) values (:i,:w,:y,:p,:l,:o,:k)")
+        // Deux requêtes simultanées pour la même date : la seconde ne crée rien et relit la première (index unique expression)
+        int created = jdbc.sql("insert into narrative_dates(id, workspace_id, year, precision, label, ordinal, sort_key) values (:i,:w,:y,:p,:l,:o,:k) on conflict do nothing")
                 .param("i", id).param("w", ws).param("y", year).param("p", lbl == null ? "ANNEE" : "PERIODE")
                 .param("l", lbl).param("o", ord).param("k", year * 10000 + ord).update();
+        if (created == 0) {
+            return jdbc.sql("select id from narrative_dates where workspace_id = :w and year = :y and coalesce(label,'') = coalesce(:l,'')")
+                    .param("w", ws).param("y", year).param("l", lbl).query(UUID.class).single();
+        }
         return id;
     }
 }

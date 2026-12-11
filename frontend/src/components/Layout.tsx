@@ -3,8 +3,20 @@ import { session } from '../api'
 import { useApi } from '../hooks'
 import type { Me } from '../types'
 
-const link = ({ isActive }: { isActive: boolean }) =>
-  `block rounded px-3 py-2 text-sm ${isActive ? 'bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300' : 'hover:bg-stone-100 dark:hover:bg-stone-800'}`
+const link = ({ isActive }: { isActive: boolean }) => `nav-link ${isActive ? 'nav-link-active' : ''}`
+
+const ITEMS: { to: string; icon: string; label: string; end?: boolean }[] = [
+  { to: '/dashboard', icon: '🏠', label: 'Tableau de bord' },
+  { to: '/', icon: '📚', label: 'Bibliothèque', end: true },
+  { to: '/characters', icon: '🧑‍🤝‍🧑', label: 'Personnages' },
+  { to: '/relations', icon: '🕸️', label: 'Relations' },
+  { to: '/world', icon: '🗺️', label: 'Lieux et intrigues' },
+  { to: '/organizations', icon: '🏛️', label: 'Organisations' },
+  { to: '/registry', icon: '⚔️', label: 'Armes, pouvoirs, techniques' },
+  { to: '/settings', icon: '📊', label: 'Rangs et statistiques' },
+  { to: '/custom-fields', icon: '🧩', label: 'Champs personnalisés' },
+  { to: '/account', icon: '👥', label: 'Compte et équipe' },
+]
 
 export default function Layout() {
   const nav = useNavigate()
@@ -19,31 +31,37 @@ export default function Layout() {
   }
   return (
     <div className="flex min-h-screen">
-      <aside className="w-56 shrink-0 border-r border-stone-200 p-4 dark:border-stone-800">
-        <div className="mb-6">
-          <div className="text-lg font-bold">LUM</div>
-          <div className="text-xs text-stone-500">Literary Universe Manager</div>
+      <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col gap-4 overflow-y-auto bg-gradient-to-b from-indigo-700 via-indigo-800 to-violet-900 p-4 text-white shadow-xl">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/20 text-xl shadow-inner">📖</div>
+          <div>
+            <div className="text-lg leading-tight font-extrabold tracking-wide">LUM</div>
+            <div className="text-[11px] leading-tight text-indigo-200">Literary Universe Manager</div>
+          </div>
         </div>
         {me && (
-          <div className="mb-6">
-            <label className="label">Espace de travail</label>
-            <select className="input" value={session.workspace ?? ''} onChange={(e) => { session.setWorkspace(e.target.value); window.location.href = '/' }}>
-              {me.workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}{w.demo ? ' (démo)' : ''}</option>)}
+          <div>
+            <label className="mb-1 block text-xs font-semibold tracking-wide text-indigo-200 uppercase">Espace de travail</label>
+            <select className="input text-stone-800" value={session.workspace ?? ''} onChange={(e) => { session.setWorkspace(e.target.value); window.location.href = '/' }}>
+              {me.workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
             </select>
           </div>
         )}
+        <form onSubmit={(e) => { e.preventDefault(); const q = String(new FormData(e.currentTarget).get('q') ?? '').trim(); if (q) nav(`/search?q=${encodeURIComponent(q)}`) }}>
+          <input name="q" className="input text-stone-800" placeholder="🔍 Rechercher…" aria-label="Recherche globale" />
+        </form>
         <nav className="space-y-1">
-          <NavLink to="/" end className={link}>Bibliothèque</NavLink>
-          <NavLink to="/characters" className={link}>Personnages</NavLink>
-          <NavLink to="/settings" className={link}>Rangs et statistiques</NavLink>
+          {ITEMS.map((i) => (
+            <NavLink key={i.to} to={i.to} end={i.end} className={link}><span aria-hidden>{i.icon}</span>{i.label}</NavLink>
+          ))}
         </nav>
-        <div className="mt-8 space-y-2 text-sm">
-          <button className="btn-ghost w-full justify-center" onClick={toggleTheme}>Mode clair / sombre</button>
-          {me && <div className="text-xs text-stone-500">{me.displayName} · {me.email}</div>}
-          <button className="text-xs text-stone-500 underline" onClick={logout}>Se déconnecter</button>
+        <div className="mt-auto space-y-2 text-sm">
+          <button className="w-full cursor-pointer rounded-lg border border-white/30 px-3 py-1.5 text-sm text-white transition hover:bg-white/10" onClick={toggleTheme}>🌓 Mode clair / sombre</button>
+          {me && <div className="text-xs text-indigo-200">{me.displayName}<br />{me.email}</div>}
+          <button className="cursor-pointer text-xs text-indigo-200 underline hover:text-white" onClick={logout}>Se déconnecter</button>
         </div>
       </aside>
-      <main className="min-w-0 flex-1 p-6"><Outlet /></main>
+      <main className="min-w-0 flex-1 p-8"><Outlet /></main>
     </div>
   )
 }

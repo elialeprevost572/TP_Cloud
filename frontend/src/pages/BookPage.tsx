@@ -1,50 +1,154 @@
-import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
-import { post } from '../api'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ApiError, api, del, patch, post, put, get } from '../api'
 import { useApi } from '../hooks'
-import { MOMENTS, type Book, type ChapterSummary, type CharacterSummary, type Part } from '../types'
+import {
+  MOMENTS, WRITING_STATUSES, narrativeFrom, narrativeParts,
+  type Book, type ChapterDetail, type ChapterSummary, type CharacterSummary, type Part, type Series,
+} from '../types'
 import AnalysisBadge from '../components/AnalysisBadge'
+import EditForm from '../components/EditForm'
+import FilesImport from '../components/FilesImport'
+
+type Tab = 'chapters' | 'characters' | 'editor' | 'files'
 
 export default function BookPage() {
   const { bookId } = useParams()
+  const nav = useNavigate()
   const book = useApi<Book>(`/api/catalog/books/${bookId}`)
   const parts = useApi<Part[]>(`/api/catalog/books/${bookId}/parts`)
   const chapters = useApi<ChapterSummary[]>(`/api/catalog/books/${bookId}/chapters`)
   const characters = useApi<CharacterSummary[]>(`/api/characters?bookId=${bookId}`)
-  const [tab, setTab] = useState<'chapters' | 'characters' | 'import'>('chapters')
+  const series = useApi<Series[]>('/api/catalog/series')
+  const [tab, setTab] = useState<Tab>('chapters')
+  const [editingBook, setEditingBook] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null) // « p:<id> » partie, « c:<id> » chapitre
+  const [editorTarget, setEditorTarget] = useState<string>('')
+  const [notice, setNotice] = useState<string | null>(null)
   const reload = () => { void book.reload(); void parts.reload(); void chapters.reload() }
 
   if (book.error) return <p className="text-red-600">{book.error}</p>
   if (!book.data) return <p>Chargement…</p>
   const b = book.data
-  const byPart = (pid?: string | null) => (chapters.data ?? []).filter((c) => (c.partId ?? null) === (pid ?? null))
+  const sortedParts = [...(parts.data ?? [])].sort((x, y) => x.position - y.position)
+  const byPart = (pid: string | null) => (chapters.data ?? []).filter((c) => (c.partId ?? null) === pid)
+  // Ordre d'affichage = ordre de lecture : chapitres sans partie, puis chaque partie
+  const groups: { part: Part | null; items: ChapterSummary[] }[] = [
+    { part: null, items: byPart(null) }, ...sortedParts.map((p) => ({ part: p, items: byPart(p.id) })),
+  ]
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setNotice(null)
+    try { await fn(); setEditing(null); reload() } catch (err) { setNotice((err as Error).message) }
+  }
+  const moveChapter = (c: ChapterSummary, dir: -1 | 1) => {
+    const ids = groups.map((g) => g.items.map((i) => i.id))
+    const g = ids.find((list) => list.includes(c.id))!
+    const i = g.indexOf(c.id)
+    if (i + dir < 0 || i + dir >= g.length) return
+    ;[g[i], g[i + dir]] = [g[i + dir], g[i]]
+    void run(() => put(`/api/catalog/books/${b.id}/chapters/order`, { ids: ids.flat() }))
+  }
+  const movePart = (p: Part, dir: -1 | 1) => {
+    const ids = sortedParts.map((x) => x.id)
+    const i = ids.indexOf(p.id)
+    if (i + dir < 0 || i + dir >= ids.length) return
+    ;[ids[i], ids[i + dir]] = [ids[i + dir], ids[i]]
+    void run(() => put(`/api/catalog/books/${b.id}/parts/order`, { ids }))
+  }
+  const deleteBook = async () => {
+    if (!window.confirm(`Supprimer le livre « ${b.title} » ?`)) return
+    setNotice(null)
+    try {
+      await del(`/api/catalog/books/${b.id}`)
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 409) { setNotice((err as Error).message); return }
+      if (!window.confirm(`${err.message}\n\nSupprimer quand même le livre avec ses parties et ses chapitres ? Les textes restent en base mais disparaissent de l’interface.`)) return
+      try { await del(`/api/catalog/books/${b.id}?cascade=true`) } catch (e2) { setNotice((e2 as Error).message); return }
+    }
+    nav('/')
+  }
+  const openEditor = (chapterId: string) => { setEditorTarget(chapterId); setTab('editor') }
 
   return (
     <div className="space-y-6">
       <nav className="text-sm text-stone-500"><Link to="/" className="underline">Bibliothèque</Link> › {b.title}</nav>
-      <header>
-        <h1 className="text-2xl font-bold">{b.title}</h1>
-        <p className="text-sm text-stone-500">{b.partCount} parties · {b.chapterCount} chapitres · {b.wordCount} mots (calculés)</p>
+      <header className="space-y-2">
+        <div className="flex flex-wrap items-baseline gap-3">
+          <h1 className="text-2xl font-bold">{b.title}</h1>
+          <button className="text-xs text-indigo-600 underline" onClick={() => setEditingBook(!editingBook)}>Modifier le livre</button>
+          <button className="text-xs text-red-600 underline" onClick={() => void deleteBook()}>Supprimer le livre</button>
+        </div>
+        {b.subtitle && <p className="text-stone-500">{b.subtitle}</p>}
+        <p className="text-sm text-stone-500">
+          {WRITING_STATUSES.find((w) => w.value === b.writingStatus)?.label} · {b.partCount} parties · {b.chapterCount} chapitres · {b.wordCount} mots (calculés)
+        </p>
+        {editingBook && (
+          <EditForm initial={b} onCancel={() => setEditingBook(false)}
+            onSave={async (c) => { await patch(`/api/catalog/books/${b.id}`, c); setEditingBook(false); reload() }}
+            fields={[
+              { key: 'title', label: 'Titre', required: true }, { key: 'subtitle', label: 'Sous-titre' },
+              { key: 'volumeNumber', label: 'Numéro de tome', type: 'number' },
+              { key: 'writingStatus', label: 'Statut de rédaction', type: 'select', required: true, options: WRITING_STATUSES },
+              { key: 'seriesId', label: 'Série (vide = livre indépendant)', type: 'select', options: (series.data ?? []).map((s) => ({ value: s.id, label: s.title })) },
+              { key: 'synopsis', label: 'Synopsis', type: 'textarea' },
+            ]} />
+        )}
+        {notice && <p className="rounded-md border border-red-300 bg-red-50 p-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">{notice}</p>}
       </header>
-      <div className="flex gap-2 border-b border-stone-200 dark:border-stone-800">
-        {([['chapters', 'Parties et chapitres'], ['characters', 'Personnages'], ['import', 'Importer un chapitre']] as const).map(([k, l]) => (
-          <button key={k} onClick={() => setTab(k)} className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === k ? 'border-indigo-600 font-semibold' : 'border-transparent text-stone-500'}`}>{l}</button>
+      <div className="flex flex-wrap items-center gap-2 border-b border-stone-200 dark:border-stone-800">
+        {([['chapters', 'Parties et chapitres'], ['characters', 'Personnages'], ['editor', 'Écrire ou importer un chapitre'], ['files', 'Importer des fichiers']] as const).map(([k, l]) => (
+          <button key={k} onClick={() => { if (k === 'editor') setEditorTarget(''); setTab(k) }} className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === k ? 'border-indigo-600 font-semibold' : 'border-transparent text-stone-500'}`}>{l}</button>
         ))}
+        <button className="btn-ghost ml-auto" title="Livre assemblé dans l'ordre des parties et des chapitres" onClick={async () => {
+          const md = await api<string>(`/api/catalog/books/${b.id}/export`)
+          const a = document.createElement('a')
+          a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }))
+          a.download = `${b.title}.md`
+          a.click()
+        }}>Exporter le livre (Markdown)</button>
       </div>
 
       {tab === 'chapters' && (
         <div className="space-y-4">
-          {byPart(null).length > 0 && <ChapterList items={byPart(null)} />}
-          {(parts.data ?? []).map((p) => (
-            <div key={p.id}>
-              <h3 className="mb-2 font-semibold">{p.title}</h3>
-              {byPart(p.id).length ? <ChapterList items={byPart(p.id)} /> : <p className="text-sm text-stone-500">Aucun chapitre.</p>}
+          <NewPart bookId={b.id} onCreated={reload} />
+          {groups.map(({ part, items }) => (
+            <div key={part?.id ?? 'none'}>
+              {part && (
+                <div className="mb-2 flex flex-wrap items-baseline gap-3">
+                  <h3 className="font-semibold">{part.title}</h3>
+                  <button className="text-xs text-stone-500 underline" onClick={() => movePart(part, -1)} title="Monter">↑</button>
+                  <button className="text-xs text-stone-500 underline" onClick={() => movePart(part, 1)} title="Descendre">↓</button>
+                  <button className="text-xs text-indigo-600 underline" onClick={() => setEditing(`p:${part.id}`)}>Modifier</button>
+                  <button className="text-xs text-red-600 underline" onClick={() => {
+                    if (window.confirm(`Supprimer la partie « ${part.title} » ? Ses chapitres sont conservés, sans partie.`)) void run(() => del(`/api/catalog/books/${b.id}/parts/${part.id}`))
+                  }}>Supprimer</button>
+                </div>
+              )}
+              {part && editing === `p:${part.id}` && (
+                <div className="mb-2">
+                  <EditForm initial={part} onCancel={() => setEditing(null)} onSave={async (c) => { await patch(`/api/catalog/books/${b.id}/parts/${part.id}`, c); setEditing(null); reload() }}
+                    fields={[{ key: 'title', label: 'Titre', required: true }, { key: 'number', label: 'Numéro', type: 'number' }, { key: 'description', label: 'Description', type: 'textarea' }]} />
+                </div>
+              )}
+              {items.length ? (
+                <ul className="divide-y divide-stone-200 rounded-md border border-stone-200 dark:divide-stone-800 dark:border-stone-800">
+                  {items.map((c) => (
+                    <ChapterRow key={c.id} c={c} parts={sortedParts} editing={editing === `c:${c.id}`}
+                      onEdit={() => setEditing(`c:${c.id}`)} onCancel={() => setEditing(null)}
+                      onMove={(d) => moveChapter(c, d)} onText={() => openEditor(c.id)}
+                      onSave={async (changes) => { await patch(`/api/catalog/chapters/${c.id}`, changes); setEditing(null); reload() }}
+                      onDelete={() => { if (window.confirm(`Supprimer le chapitre « ${c.title} » ?`)) void run(() => del(`/api/catalog/chapters/${c.id}`)) }} />
+                  ))}
+                </ul>
+              ) : part ? <p className="text-sm text-stone-500">Aucun chapitre.</p> : null}
             </div>
           ))}
-          {(chapters.data ?? []).length === 0 && <p className="text-stone-500">Aucun chapitre. Utilisez l’onglet « Importer un chapitre ».</p>}
-          <NewPart bookId={b.id} onCreated={reload} />
+          {(chapters.data ?? []).length === 0 && <p className="text-stone-500">Aucun chapitre. Utilisez l’onglet « Écrire ou importer un chapitre ».</p>}
         </div>
       )}
+
+      {tab === 'files' && <FilesImport bookId={b.id} parts={parts.data ?? []} onDone={reload} />}
 
       {tab === 'characters' && (
         <div className="card">
@@ -52,44 +156,92 @@ export default function BookPage() {
           <ul className="grid grid-cols-2 gap-2 md:grid-cols-3">
             {(characters.data ?? []).map((c) => <li key={c.id}><Link className="text-indigo-600 underline" to={`/characters/${c.id}`}>{c.displayName}</Link></li>)}
           </ul>
+          {(characters.data ?? []).length === 0 && <p className="text-sm text-stone-500">Aucun personnage rattaché pour l’instant.</p>}
         </div>
       )}
 
-      {tab === 'import' && <ImportForm book={b} parts={parts.data ?? []} chapters={chapters.data ?? []} onDone={() => { reload(); setTab('chapters') }} />}
+      {tab === 'editor' && (
+        <ChapterEditor key={editorTarget} book={b} parts={sortedParts} chapters={chapters.data ?? []} initialTarget={editorTarget}
+          onPartsChanged={() => void parts.reload()}
+          onDone={() => { reload(); setTab('chapters') }} />
+      )}
     </div>
   )
 }
 
-function ChapterList({ items }: { items: ChapterSummary[] }) {
+function ChapterRow({ c, parts, editing, onEdit, onCancel, onMove, onText, onSave, onDelete }: {
+  c: ChapterSummary; parts: Part[]; editing: boolean
+  onEdit: () => void; onCancel: () => void; onMove: (dir: -1 | 1) => void; onText: () => void
+  onSave: (changes: Record<string, unknown>) => Promise<void>; onDelete: () => void
+}) {
+  const np = narrativeParts(c.narrativeSortKey)
   return (
-    <ul className="divide-y divide-stone-200 rounded-md border border-stone-200 dark:divide-stone-800 dark:border-stone-800">
-      {items.map((c) => (
-        <li key={c.id} className="flex items-center justify-between gap-3 p-3">
-          <div>
-            <Link to={`/chapters/${c.id}`} className="font-medium text-indigo-700 underline dark:text-indigo-300">
-              {c.displayNumber ? `Chapitre ${c.displayNumber} — ` : ''}{c.title}
-            </Link>
-            <div className="text-xs text-stone-500">{c.narrativeLabel ?? 'date narrative non renseignée'} · {c.wordCount} mots · version {c.versionNumber}</div>
-          </div>
+    <li className="space-y-2 p-3">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <Link to={`/chapters/${c.id}`} className="font-medium text-indigo-700 underline dark:text-indigo-300">
+            {c.displayNumber ? `Chapitre ${c.displayNumber} — ` : ''}{c.title}
+          </Link>
+          <div className="text-xs text-stone-500">{c.narrativeLabel ?? 'date narrative non renseignée'} · {c.wordCount} mots · version {c.versionNumber}</div>
+        </div>
+        <div className="flex items-center gap-3 text-xs">
+          <button className="text-stone-500 underline" onClick={() => onMove(-1)} title="Monter">↑</button>
+          <button className="text-stone-500 underline" onClick={() => onMove(1)} title="Descendre">↓</button>
+          <button className="text-indigo-600 underline" onClick={onText}>Modifier le texte</button>
+          <button className="text-indigo-600 underline" onClick={onEdit}>Informations</button>
+          <button className="text-red-600 underline" onClick={onDelete}>Supprimer</button>
           <AnalysisBadge chapter={c} />
-        </li>
-      ))}
-    </ul>
+        </div>
+      </div>
+      {editing && (
+        <EditForm onCancel={onCancel}
+          initial={{ title: c.title, displayNumber: c.displayNumber, partId: c.partId, writingStatus: c.writingStatus ?? 'BROUILLON', narrativeYear: np.year, narrativeMoment: np.moment }}
+          onSave={async (changes) => {
+            const { narrativeYear, narrativeMoment, ...rest } = changes
+            const body: Record<string, unknown> = { ...rest }
+            if ('narrativeYear' in changes || 'narrativeMoment' in changes) {
+              const year = 'narrativeYear' in changes ? narrativeYear : np.year
+              const n = narrativeFrom(year as string | number | null, (narrativeMoment as string) ?? np.moment)
+              body.narrativeLabel = n.label
+              body.narrativeSortKey = n.key
+            }
+            await onSave(body)
+          }}
+          fields={[
+            { key: 'title', label: 'Titre', required: true }, { key: 'displayNumber', label: 'Numéro affiché' },
+            { key: 'partId', label: 'Partie', type: 'select', options: parts.map((p) => ({ value: p.id, label: p.title })) },
+            { key: 'writingStatus', label: 'Statut de rédaction', type: 'select', required: true, options: WRITING_STATUSES },
+            { key: 'narrativeYear', label: 'Année narrative', type: 'number' },
+            { key: 'narrativeMoment', label: 'Moment', type: 'select', required: true, options: MOMENTS.map((m) => ({ value: String(m.ordinal), label: m.label })) },
+          ]} />
+      )}
+    </li>
   )
 }
 
 function NewPart({ bookId, onCreated }: { bookId: string; onCreated: () => void }) {
   const [title, setTitle] = useState('')
+  const [error, setError] = useState<string | null>(null)
   return (
-    <form className="flex gap-2" onSubmit={async (e) => { e.preventDefault(); await post(`/api/catalog/books/${bookId}/parts`, { title }); setTitle(''); onCreated() }}>
+    <form className="flex flex-wrap items-center gap-2" onSubmit={async (e) => {
+      e.preventDefault()
+      setError(null)
+      try { await post(`/api/catalog/books/${bookId}/parts`, { title }); setTitle(''); onCreated() } catch (err) { setError((err as Error).message) }
+    }}>
+      <span className="text-sm font-semibold">Parties du livre</span>
       <input className="input max-w-xs" placeholder="Nouvelle partie" value={title} onChange={(e) => setTitle(e.target.value)} required />
       <button className="btn-ghost">Ajouter la partie</button>
+      {error && <span className="text-sm text-red-600">{error}</span>}
     </form>
   )
 }
 
-function ImportForm({ book, parts, chapters, onDone }: { book: Book; parts: Part[]; chapters: ChapterSummary[]; onDone: () => void }) {
-  const [target, setTarget] = useState('')
+/** Écrire un chapitre (saisie directe) ou l'importer (.txt, .md). Choisir un chapitre existant charge son texte et enregistre une nouvelle version. */
+function ChapterEditor({ book, parts, chapters, initialTarget, onDone, onPartsChanged }: {
+  book: Book; parts: Part[]; chapters: ChapterSummary[]; initialTarget: string; onDone: () => void; onPartsChanged: () => void
+}) {
+  const [newPart, setNewPart] = useState<string | null>(null) // null = champ de création fermé
+  const [target, setTarget] = useState(initialTarget)
   const [partId, setPartId] = useState('')
   const [number, setNumber] = useState('')
   const [title, setTitle] = useState('')
@@ -97,13 +249,28 @@ function ImportForm({ book, parts, chapters, onDone }: { book: Book; parts: Part
   const [moment, setMoment] = useState('9999')
   const [text, setText] = useState('')
   const [filename, setFilename] = useState<string | null>(null)
-  const [msg, setMsg] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  // Charger le texte courant du chapitre choisi pour le modifier
+  useEffect(() => {
+    if (!target) return
+    let cancelled = false
+    setLoading(true)
+    get<ChapterDetail>(`/api/catalog/chapters/${target}`).then((c) => {
+      if (cancelled) return
+      setTitle(c.title)
+      setText(c.blocks.map((x) => x.text).join('\n\n'))
+      setFilename(null)
+    }).catch((e) => { if (!cancelled) setError((e as Error).message) }).finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [target])
 
   const onFile = async (f?: File) => {
     if (!f) return
-    if (!/\.(txt|md|markdown)$/i.test(f.name)) { setError('Formats acceptés pour le MVP : .txt et .md'); return }
+    if (!/\.(txt|md|markdown)$/i.test(f.name)) { setError('Formats acceptés pour l’instant : .txt et .md'); return }
     if (f.size > 5 * 1024 * 1024) { setError('Fichier trop volumineux (5 Mo maximum)'); return }
+    setError(null)
     setText(await f.text())
     setFilename(f.name)
     if (!title) setTitle(f.name.replace(/\.[^.]+$/, ''))
@@ -111,14 +278,12 @@ function ImportForm({ book, parts, chapters, onDone }: { book: Book; parts: Part
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
-    const mo = MOMENTS.find((m) => String(m.ordinal) === moment)
-    const label = year ? `${mo && mo.ordinal !== 9999 ? mo.label + ' ' : ''}${year}` : undefined
+    const n = narrativeFrom(year, moment)
     try {
-      const r = await post<{ versionNumber: number }>('/api/catalog/chapters/import', {
+      await post('/api/catalog/chapters/import', {
         bookId: book.id, chapterId: target || null, partId: partId || null, displayNumber: number || null, title, text, filename,
-        narrativeLabel: label, narrativeSortKey: year ? Number(year) * 10000 + (moment === '9999' ? 0 : Number(moment)) : null,
+        narrativeLabel: n.label, narrativeSortKey: n.key,
       })
-      setMsg(target ? `Nouvelle version ${r.versionNumber} enregistrée ; l’ancienne reste disponible.` : 'Chapitre importé ; analyse en cours.')
       onDone()
     } catch (err) {
       setError((err as Error).message)
@@ -128,32 +293,54 @@ function ImportForm({ book, parts, chapters, onDone }: { book: Book; parts: Part
     <form onSubmit={submit} className="card grid gap-3 md:grid-cols-2">
       <div className="md:col-span-2">
         <label className="label">Chapitre</label>
-        <select className="input" value={target} onChange={(e) => setTarget(e.target.value)}>
+        <select className="input" value={target} onChange={(e) => { setTarget(e.target.value); setError(null) }}>
           <option value="">Nouveau chapitre</option>
-          {chapters.map((c) => <option key={c.id} value={c.id}>Nouvelle version de : {c.displayNumber ? c.displayNumber + ' — ' : ''}{c.title}</option>)}
+          {chapters.map((c) => <option key={c.id} value={c.id}>Modifier le texte de : {c.displayNumber ? c.displayNumber + ' — ' : ''}{c.title}</option>)}
         </select>
+        {target && <p className="mt-1 text-xs text-stone-500">Enregistrer crée une nouvelle version ; l’ancienne reste disponible.</p>}
       </div>
       {!target && (
         <>
           <div><label className="label">Partie</label>
-            <select className="input" value={partId} onChange={(e) => setPartId(e.target.value)}><option value="">Sans partie</option>{parts.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</select></div>
+            <div className="flex gap-2">
+              <select className="input" value={partId} onChange={(e) => setPartId(e.target.value)}><option value="">Sans partie</option>{parts.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</select>
+              <button type="button" className="btn-ghost whitespace-nowrap" onClick={() => setNewPart(newPart === null ? '' : null)}>+ Nouvelle partie</button>
+            </div>
+            {newPart !== null && (
+              <div className="mt-2 flex gap-2">
+                <input className="input" placeholder="Titre de la partie" value={newPart} onChange={(e) => setNewPart(e.target.value)} autoFocus />
+                <button type="button" className="btn" disabled={!newPart.trim()} onClick={async () => {
+                  setError(null)
+                  try {
+                    const created = await post<Part>(`/api/catalog/books/${book.id}/parts`, { title: newPart.trim() })
+                    onPartsChanged()
+                    setPartId(created.id)
+                    setNewPart(null)
+                  } catch (err) { setError((err as Error).message) }
+                }}>Créer la partie</button>
+              </div>
+            )}
+          </div>
           <div><label className="label">Numéro affiché</label><input className="input" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="17" /></div>
         </>
       )}
       <div><label className="label">Titre</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} required /></div>
-      <div className="flex gap-2">
-        <div className="w-28"><label className="label">Année narrative</label><input className="input" type="number" value={year} onChange={(e) => setYear(e.target.value)} placeholder="2007" /></div>
-        <div className="flex-1"><label className="label">Moment</label>
-          <select className="input" value={moment} onChange={(e) => setMoment(e.target.value)}>{MOMENTS.map((m) => <option key={m.ordinal} value={m.ordinal}>{m.label}</option>)}</select></div>
-      </div>
+      {!target && (
+        <div className="flex gap-2">
+          <div className="w-28"><label className="label">Année narrative</label><input className="input" type="number" value={year} onChange={(e) => setYear(e.target.value)} placeholder="2007" /></div>
+          <div className="flex-1"><label className="label">Moment</label>
+            <select className="input" value={moment} onChange={(e) => setMoment(e.target.value)}>{MOMENTS.map((m) => <option key={m.ordinal} value={m.ordinal}>{m.label}</option>)}</select></div>
+        </div>
+      )}
       <div className="md:col-span-2">
-        <label className="label">Fichier (.txt, .md) ou saisie directe</label>
+        <label className="label">Texte (saisie directe) ou fichier .txt / .md</label>
         <input type="file" accept=".txt,.md,.markdown" onChange={(e) => void onFile(e.target.files?.[0])} className="mb-2 text-sm" />
-        <textarea className="input h-56 font-serif" value={text} onChange={(e) => setText(e.target.value)} placeholder="Paragraphes séparés par une ligne vide" required />
+        <textarea className="input h-80 font-serif" value={text} onChange={(e) => setText(e.target.value)} disabled={loading}
+          placeholder="Écrivez ici. Les paragraphes sont séparés par une ligne vide." required />
+        <p className="mt-1 text-xs text-stone-500">{text.trim() ? text.trim().split(/\s+/).length : 0} mots</p>
       </div>
-      <div className="md:col-span-2 flex items-center gap-3">
-        <button className="btn">Importer</button>
-        {msg && <span className="text-sm text-green-700">{msg}</span>}
+      <div className="flex items-center gap-3 md:col-span-2">
+        <button className="btn" disabled={loading}>{target ? 'Enregistrer une nouvelle version' : 'Créer le chapitre'}</button>
         {error && <span className="text-sm text-red-600">{error}</span>}
       </div>
     </form>

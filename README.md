@@ -26,60 +26,50 @@ En hébergement, le broker sera un service managé : aucun broker n'est auto-hé
 
 ### Prérequis
 
-Docker, Java 21 ou plus récent, Maven 3.9 ou plus récent, Node 20 ou plus récent, Python 3.10 ou plus récent. PyMuPDF est nécessaire seulement pour importer un PDF (`pip install pymupdf`).
+Docker, Java 21 ou plus récent, Maven 3.9 ou plus récent, Node 20 ou plus récent.
 
 ### Démarrer
 
-Pas à pas, avec la liste des tests visuels : [`MODE-EMPLOI.md`](MODE-EMPLOI.md).
+Pas à pas, de la création du compte à la saisie des données : [`MODE-EMPLOI.md`](MODE-EMPLOI.md).
 
 ```sh
 scripts/dev.sh start        # PostgreSQL + RabbitMQ, compile si besoin, lance les 3 services et le front
-python3 tools/seed_demo.py  # crée l'espace de démonstration (une seule fois)
 ```
 
-Ouvrir http://localhost:5173 et se connecter avec `demo@lum.local` / `demo-lum-2026`.
+Au tout premier lancement, `scripts/dev.sh start` crée `.env` depuis `.env.example` puis s'arrête : ouvrez `.env`, choisissez `LUM_ADMIN_EMAIL` et `LUM_ADMIN_PASSWORD` (8 caractères minimum), puis relancez la commande. Le compte administrateur est créé au premier démarrage de `catalog` avec un espace de travail vide ; ensuite, le mot de passe de `.env` n'est plus lu (le compte existant n'est jamais modifié). `LUM_ALLOW_REGISTRATION=false` ferme le bouton « Créer un compte ».
+
+Ouvrir http://localhost:5173 et se connecter. L'application démarre vide : aucune donnée d'exemple n'est chargée.
 
 - `scripts/dev.sh status` : état des sondes de santé.
 - `scripts/dev.sh stop` : arrête tout ; les données restent dans le volume Docker `pgdata`.
 - `REBUILD=1 scripts/dev.sh start` : recompile les services. **Arrêtez-les d'abord** : recompiler un jar en cours d'exécution le casse.
 - Journaux : `.run/<service>.log`.
-- Tout effacer : `scripts/dev.sh stop && docker compose down -v`.
+- `scripts/dev.sh backup` : sauvegarde complète de la base dans `backups/<horodatage>/lum.dump` (dossier ignoré par Git).
+- `scripts/dev.sh restore [dossier]` : remplace les données actuelles par une sauvegarde (la dernière par défaut) ; demande de taper `RESTAURER` et sauvegarde d'abord l'état actuel.
+- `scripts/dev.sh wipe` : efface toutes les données locales ; sauvegarde automatique, puis demande de taper `EFFACER`.
+- Les sessions survivent aux redémarrages : la clé de signature est conservée dans `.keys/jwt-key.json` (hors dépôt, lisible par vous seul). La supprimer déconnecte tout le monde.
 
-Les identifiants de développement (`lum` / `lum`) sont des valeurs jetables. La configuration passe entièrement par des variables d'environnement, avec des valeurs par défaut pour le local : `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, `JWKS_URI`, `CHARACTERS_URL`, `PORT`, `JWT_ACCESS_MINUTES`.
+Les identifiants de développement (`lum` / `lum`) sont des valeurs jetables. La configuration passe entièrement par des variables d'environnement, avec des valeurs par défaut pour le local : `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, `JWKS_URI`, `CHARACTERS_URL`, `PORT`, `JWT_ACCESS_MINUTES`, `LUM_ADMIN_EMAIL`, `LUM_ADMIN_PASSWORD`, `LUM_ADMIN_NAME`, `LUM_ALLOW_REGISTRATION`, `LUM_JWT_KEY_FILE`.
 
-### Données de démonstration
+### Données
 
-`tools/seed_demo.py` crée un compte de démonstration dont l'espace est marqué « démo », séparé de tout projet réel. Il y ajoute un univers, une série de 5 tomes, 10 personnages issus de [`seed/bingo-book-extrait.txt`](seed/bingo-book-extrait.txt) (fiches recopiées du Bingo Book) et 3 courts chapitres originaux ([`seed/chapitres/`](seed/chapitres)). L'import passe d'abord en aperçu ; le rapport d'anomalies est écrit dans `seed/rapport-import.md`.
+Toutes les données sont saisies à la main dans l'interface. Elles sont conservées dans le volume Docker `pgdata` d'un lancement à l'autre.
 
-Pour charger le Bingo Book complet (PDF) dans un nouvel espace de démonstration :
+### Parcours principal
 
-```sh
-python3 tools/bingo-importer/bingo_import.py "Bingo Book.pdf" -o bundle.json --report rapport.md   # aperçu hors ligne
-python3 tools/seed_demo.py --source "Bingo Book.pdf" --email autre@lum.local                       # import réel
-```
-
-Le PDF fait foi : l'importeur ne corrige rien. Il signale les points à trancher, par exemple les deux dates d'acquisition de Theos Kynigos, ou le rang X d'Edith noté en 2007 dans un relevé et en 2008 dans la chaîne de rangs. Ces informations sont importées avec le statut « à vérifier ».
-
-### Parcours principal (à rejouer)
-
-1. **Bibliothèque** : l'univers, la série et ses tomes ; chaque tome affiche ses parties, ses chapitres et son nombre de mots, tous calculés.
-2. **Tome 2 → « La relève »** : les noms détectés sont soulignés. « Alatir » est surligné en orange : le nom est partagé par Connor et Travis, et il n'est attribué que sur votre choix.
-3. **« Confirmer les occurrences non ambiguës »**, puis survol de « Connor » : l'infobulle donne son état **à la date du chapitre** (2005 : 13 ans, Hermès, chef de bungalow, rang B).
-4. **Personnages → Edith Jackson** : le Bingo Book en 14 rubriques dans l'ordre normalisé. Saisir **2005** dans « Consulter à la date » : Theos Kynigos et la malédiction d'Achille disparaissent, et le rang affiché est A.
-5. **Onglet Statistiques** : évolution des relevés (valeurs au-delà de 100 acceptées), moyennes annuelles, meilleur relevé de chaque année, maximums par caractéristique.
-6. **Rangs et statistiques** : l'échelle par défaut va de D- à X. On peut ajouter un rang entre deux autres, renommer ou supprimer un rang, et fixer ou retirer un plafond de statistiques.
-7. **Bibliothèque → « Exporter le Bingo Book »** : fichier Markdown trié par prénom.
+1. **Bibliothèque** : créer un univers, une série et ses tomes ; chaque tome affiche ses parties, ses chapitres et son nombre de mots, tous calculés.
+2. **Chapitre** : importer ou saisir un texte. Les noms des personnages connus sont soulignés. Un nom partagé par plusieurs personnages est surligné en orange et n'est attribué que sur votre choix.
+3. **Personnages** : fiche, Bingo Book en 14 rubriques dans l'ordre normalisé, « Consulter à la date ».
+4. **Statistiques** : évolution des relevés (valeurs au-delà de 100 acceptées), moyennes annuelles, meilleur relevé de chaque année, maximums par caractéristique.
+5. **Rangs et statistiques** : l'échelle par défaut va de D- à X. On peut ajouter un rang entre deux autres, renommer ou supprimer un rang, et fixer ou retirer un plafond de statistiques.
+6. **Bibliothèque → « Exporter le Bingo Book »** : fichier Markdown trié par prénom.
 
 ### Tests
 
 ```sh
-(cd services && mvn test)                                  # 13 tests : normalisation, détection, ambiguïtés, moyenne, rangs, alias
-python3 -m unittest discover -s tools/bingo-importer       # 11 tests de l'importeur sur l'extrait
+(cd services && mvn test)                                  # unitaires + tests d'API du catalog sur un vrai PostgreSQL (Testcontainers : Docker doit tourner, sinon ces tests sont ignorés)
 (cd frontend && npm run build)                             # typage + build
-(cd tests/e2e && npm install && npm test)                  # parcours principal dans Chrome (services lancés, démo chargée)
 ```
-
-Le test de bout en bout utilise `puppeteer-core` avec le Chrome installé (variable `CHROME_PATH`) et écrit ses captures dans `tests/e2e/captures/`.
 
 ### Pannes simulées (comportement dégradé)
 
@@ -110,15 +100,28 @@ Le test de bout en bout utilise `puppeteer-core` avec le Chrome installé (varia
 
 ### Écarts avec le plan et limites connues
 
-- L'importeur du Bingo Book est en Python (PyMuPDF) plutôt qu'en Java : c'est un outil, pas un service.
 - La détection cherche chaque alias normalisé dans le texte, sans automate Aho-Corasick. C'est suffisant pour quelques centaines d'alias par chapitre.
+- Fait (au 11/12/2026) :
+  - [x] authentification, rôles (propriétaire, administrateur, auteur, éditeur, lecteur), membres, profil, changement de mot de passe, espaces de travail multiples ;
+  - [x] hiérarchie univers → chapitre, import TXT/Markdown/HTML/DOCX, import de plusieurs fichiers, d'une archive ZIP ou d'un livre complet (découpé aux titres « Chapitre N », avec aperçu), versions, export Markdown du livre ;
+  - [x] détection des personnages, ambiguïtés, validation, personnages inconnus (créer la fiche, alias, ignorer) ;
+  - [x] personnages, alias, organisations, commandement, rangs, relevés, Bingo Book en 14 rubriques, armes, pouvoirs, techniques, blessures, sauvetages ;
+  - [x] abécédaire biographique en 20 rubriques (traits, apparence, évolution, citations, secrets, lieux, intrigues) ;
+  - [x] relations dirigées avec relevés ATT/CON/RES/LOY/TEN/AMO/DEP/COM, événements relationnels, graphe relationnel filtrable ;
+  - [x] indicateurs psychologiques configurables (MAT, STA, LEA, INS, CFS, TRA) ;
+  - [x] lieux hiérarchiques, intrigues, secrets révélés à une date ;
+  - [x] consultation à une date (mode chronologique) et mode lecteur sans révélations (faits confirmés seulement, relations secrètes et secrets non révélés masqués) ;
+  - [x] progression de lecture, tableau de bord, recherche globale ;
+  - [x] export Markdown du Bingo Book.
+- Abandonné : l'importeur de Bingo Book (PDF). Les données sont saisies à la main.
 - Pas encore faits :
-  - mode lecteur (révélation par chapitre) ;
-  - relations et graphe relationnel, psychologie, secrets, intrigues, lieux ;
-  - import DOCX, PDF ou EPUB de chapitres ;
-  - invitations, vérification d'e-mail, réinitialisation de mot de passe ;
-  - export PDF ;
-  - détection des personnages inconnus ;
-  - règles de continuité.
-- La clé de signature JWT est générée à chaque démarrage de `catalog` : redémarrer `catalog` déconnecte les utilisateurs (le front renvoie vers la connexion). En hébergement, elle viendra d'un secret.
+  - [ ] import PDF et EPUB (les fichiers sont refusés avec un message clair) ;
+  - [ ] vérification d'e-mail et réinitialisation par e-mail (il n'y a pas de service de messagerie : un propriétaire ou administrateur génère un mot de passe provisoire, et une « invitation » ajoute un compte existant par son e-mail) ;
+  - [ ] stockage des fichiers originaux dans S3 (les textes sont en base) ;
+  - [ ] règles de continuité et notifications d'incohérences narratives ;
+  - [ ] comparaison entre versions d'un chapitre, annotations réancrées entre versions ;
+  - [ ] export PDF ;
+  - [ ] la détection des personnages se fait par règles ; aucune analyse par IA.
+- Un changement de rôle ne s'applique qu'au prochain renouvellement du jeton de la personne concernée (au plus une heure, ou à sa reconnexion).
+- La clé de signature JWT est conservée dans `.keys/jwt-key.json` (hors Git) : redémarrer `catalog` ne déconnecte pas les utilisateurs. En hébergement, elle viendra d'un secret monté à cet emplacement (`LUM_JWT_KEY_FILE`).
 - Pas encore de Dockerfiles, de chart Helm ni de pipeline : ces éléments arriveront avec l'hébergement.

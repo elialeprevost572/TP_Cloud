@@ -4,7 +4,7 @@ Ce document transforme le cahier des charges de Literary Universe Manager ([`../
 
 Sources lues : cahier des charges LUM, `evaluation/cahier-des-charges.md`, `evaluation/fiche-sujet.md`, `evaluation/enonce-J1.md`, `evaluation/dossier-hebergement.md`, `evaluation/checklist-rendu-final.md`, le `infra/` existant, le prototype Go `projet/` et le PDF « Bingo Book » (147 pages, environ 150 fiches).
 
-> **État (10/12/2026)** : le MVP tourne en local. Lancement, démonstration, tests et limites connues : voir le [README racine](../../README.md#lum-en-local). Écarts avec ce plan : importeur en Python (PyMuPDF), détection par recherche d'alias normalisés plutôt qu'Aho-Corasick, RabbitMQ en local uniquement. Mode lecteur, relations, secrets, intrigues et exports PDF ne sont pas encore faits.
+> **État (10/12/2026)** : le MVP tourne en local. Lancement, tests et limites connues : voir le [README racine](../../README.md#lum-en-local). Écarts avec ce plan : détection par recherche d'alias normalisés plutôt qu'Aho-Corasick, RabbitMQ en local uniquement. Mode lecteur, relations, secrets, intrigues et exports PDF ne sont pas encore faits. L'importeur de Bingo Book (§10) est abandonné. Le suivi à jour de ce qui est fait ou non se trouve dans le README racine.
 
 ## Décisions de cadrage (mises à jour)
 
@@ -379,8 +379,6 @@ TP_Cloud/
 ├── contracts/
 │   ├── events/*.schema.json       # contrats d'événements
 │   └── openapi/                   # snapshots OpenAPI vérifiés en CI
-├── tools/bingo-importer/          # PDF → JSON → API (§10)
-├── seed/                          # JSON de démonstration généré, espace « Démo »
 ├── deploy/
 │   ├── helm/lum/                  # chart parapluie (sous-charts ou templates communs)
 │   └── argocd/                    # Application(s) Argo CD (app-of-apps)
@@ -469,7 +467,9 @@ L'équivalent du prototype « arrêter Analyse, importer un livre, observer la d
 
 ---
 
-## 10. Données de démonstration : l'importeur de Bingo Book
+## 10. Données de démonstration : l'importeur de Bingo Book (abandonné)
+
+> **Abandonné le 10/12/2026** : plus de démo ni d'importeur. Toutes les données sont saisies à la main dans l'interface. Cette section est conservée pour mémoire.
 
 Le PDF fournit des données fictives structurées de façon régulière. Un outil Java dédié (`tools/bingo-importer`) les convertit, ce qui sert à la fois de jeu de données et d'« assistant d'import » (CDC §24).
 

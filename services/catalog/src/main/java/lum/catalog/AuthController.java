@@ -26,7 +26,6 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -38,11 +37,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     record RegisterRequest(@NotBlank @Email String email, @NotBlank @Size(min = 8, max = 200) String password,
-                           @NotBlank @Size(max = 100) String displayName, Boolean demo) {}
+                           @NotBlank @Size(max = 100) String displayName) {}
     record LoginRequest(@NotBlank String email, @NotBlank String password) {}
     record RefreshRequest(@NotBlank String refreshToken) {}
     record Tokens(String accessToken, String refreshToken, long expiresInSeconds) {}
-    record WorkspaceView(UUID id, String name, String role, boolean demo) {}
+    record WorkspaceView(UUID id, String name, String role) {}
     record Me(UUID id, String email, String displayName, List<WorkspaceView> workspaces) {}
 
     private final JdbcClient jdbc;
@@ -52,13 +51,16 @@ public class AuthController {
     private final RSAKey rsaKey;
     private final long accessMinutes;
     private final long refreshDays;
+    private final AccountService accounts;
+    private final boolean registrationEnabled;
     // Limitation des tentatives : 5 échecs par e-mail → blocage 60 s
     private final Map<String, int[]> failures = new ConcurrentHashMap<>();
     private final Map<String, Instant> blockedUntil = new ConcurrentHashMap<>();
 
     public AuthController(JdbcClient jdbc, PasswordEncoder encoder, JwtEncoder jwtEncoder, JwtDecoder jwtDecoder,
                           RSAKey rsaKey, @Value("${lum.jwt.access-minutes}") long accessMinutes,
-                          @Value("${lum.jwt.refresh-days}") long refreshDays) {
+                          @Value("${lum.jwt.refresh-days}") long refreshDays, AccountService accounts,
+                          @Value("${lum.registration.enabled:true}") boolean registrationEnabled) {
         this.jdbc = jdbc;
         this.encoder = encoder;
         this.jwtEncoder = jwtEncoder;
@@ -66,6 +68,16 @@ public class AuthController {
         this.rsaKey = rsaKey;
         this.accessMinutes = accessMinutes;
         this.refreshDays = refreshDays;
+        this.accounts = accounts;
+        this.registrationEnabled = registrationEnabled;
+    }
+
+    record PublicConfig(boolean registrationEnabled) {}
+
+    /** Public : le front masque « Créer un compte » quand l'inscription est fermée. */
+    @GetMapping("/auth/config")
+    public PublicConfig config() {
+        return new PublicConfig(registrationEnabled);
     }
 
     @GetMapping(value = "/.well-known/jwks.json", produces = "application/json")
@@ -74,20 +86,11 @@ public class AuthController {
     }
 
     @PostMapping("/auth/register")
-    @Transactional
     public Tokens register(@Valid @RequestBody RegisterRequest r) {
+        if (!registrationEnabled) throw new ApiException(HttpStatus.FORBIDDEN, "L'inscription est fermée");
         String email = r.email().trim().toLowerCase();
-        if (jdbc.sql("select count(*) from users where email = :e").param("e", email).query(Long.class).single() > 0)
-            throw new ApiException(HttpStatus.CONFLICT, "Cet e-mail est déjà utilisé");
-        UUID uid = UUID.randomUUID();
-        UUID wid = UUID.randomUUID();
-        jdbc.sql("insert into users(id, email, password_hash, display_name) values (:i,:e,:p,:d)")
-                .param("i", uid).param("e", email).param("p", encoder.encode(r.password())).param("d", r.displayName()).update();
-        jdbc.sql("insert into workspaces(id, name, is_demo) values (:i,:n,:d)")
-                .param("i", wid).param("n", "Espace de " + r.displayName()).param("d", Boolean.TRUE.equals(r.demo())).update();
-        jdbc.sql("insert into workspace_members(workspace_id, user_id, role) values (:w,:u,'OWNER')")
-                .param("w", wid).param("u", uid).update();
-        return issue(uid);
+        if (accounts.emailExists(email)) throw new ApiException(HttpStatus.CONFLICT, "Cet e-mail est déjà utilisé");
+        return issue(accounts.create(email, r.password(), r.displayName()));
     }
 
     @PostMapping("/auth/login")
@@ -115,7 +118,10 @@ public class AuthController {
         try {
             Jwt jwt = jwtDecoder.decode(r.refreshToken());
             if (!"refresh".equals(jwt.getClaimAsString("typ"))) throw new IllegalArgumentException();
-            return issue(UUID.fromString(jwt.getSubject()));
+            UUID uid = UUID.fromString(jwt.getSubject());
+            // Un compte supprimé (par exemple après un « wipe ») ne peut plus obtenir de jeton : l'interface le déconnecte proprement.
+            if (jdbc.sql("select count(*) from users where id = :i").param("i", uid).query(Long.class).single() == 0) throw new IllegalArgumentException();
+            return issue(uid);
         } catch (Exception e) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Jeton de rafraîchissement invalide");
         }
@@ -124,13 +130,15 @@ public class AuthController {
     @GetMapping("/auth/me")
     public Me me(@AuthenticationPrincipal Jwt jwt) {
         UUID uid = UUID.fromString(jwt.getSubject());
-        var u = jdbc.sql("select email, display_name from users where id = :i").param("i", uid).query().singleRow();
+        var rows = jdbc.sql("select email, display_name from users where id = :i").param("i", uid).query().listOfRows();
+        if (rows.isEmpty()) throw new ApiException(HttpStatus.UNAUTHORIZED, "Compte introuvable : reconnectez-vous");
+        var u = rows.get(0);
         return new Me(uid, (String) u.get("email"), (String) u.get("display_name"), workspaces(uid));
     }
 
     private List<WorkspaceView> workspaces(UUID uid) {
         return jdbc.sql("""
-                select w.id, w.name, m.role, w.is_demo as demo from workspace_members m
+                select w.id, w.name, m.role from workspace_members m
                 join workspaces w on w.id = m.workspace_id
                 where m.user_id = :u and w.deleted_at is null order by w.name
                 """).param("u", uid).query(WorkspaceView.class).list();

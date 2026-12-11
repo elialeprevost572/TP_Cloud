@@ -25,7 +25,8 @@ spring:
           multiplier: 2
   servlet:
     multipart:
-      max-file-size: 5MB
+      max-file-size: 20MB
+      max-request-size: 60MB
 management:
   endpoints:
     web:
@@ -42,7 +43,14 @@ logging:
       console: ${LOG_FORMAT:}
 lum:
   security:
-    public-paths: /api/catalog/auth/register,/api/catalog/auth/login,/api/catalog/auth/refresh,/api/catalog/.well-known/**
+    public-paths: /api/catalog/auth/register,/api/catalog/auth/login,/api/catalog/auth/refresh,/api/catalog/auth/config,/api/catalog/.well-known/**
+  admin:
+    email: ${LUM_ADMIN_EMAIL:}
+    password: ${LUM_ADMIN_PASSWORD:}
+    name: ${LUM_ADMIN_NAME:Administrateur}
+  registration:
+    enabled: ${LUM_ALLOW_REGISTRATION:true}
   jwt:
+    key-file: ${LUM_JWT_KEY_FILE:.keys/jwt-key.json}
     access-minutes: ${JWT_ACCESS_MINUTES:60}
     refresh-days: 7
