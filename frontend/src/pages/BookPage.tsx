@@ -102,7 +102,7 @@ export default function BookPage() {
         )}
         {notice && <p className="rounded-md border border-red-300 bg-red-50 p-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">{notice}</p>}
       </header>
-      <div className="flex flex-wrap items-center gap-2 border-b border-stone-200 dark:border-stone-800">
+      <div className="tabs">
         {([['chapters', 'Parties et chapitres'], ['characters', 'Personnages'], ['editor', 'Écrire ou importer un chapitre'], ['files', 'Importer des fichiers']] as const).map(([k, l]) => (
           <button key={k} onClick={() => { if (k === 'editor') setEditorTarget(''); setTab(k) }} className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === k ? 'border-indigo-600 font-semibold' : 'border-transparent text-stone-500'}`}>{l}</button>
         ))}
@@ -213,12 +213,12 @@ function ChapterRow({ c, parts, editing, onEdit, onCancel, onMove, onText, onSav
             ]} />
           <div className="card space-y-2">
             <h4 className="text-sm font-semibold">Date narrative du chapitre</h4>
-            <DateInput value={narr} onChange={setNarr} label="Année narrative" />
+            <DateInput value={narr} onChange={setNarr} label="Année narrative" fixedBook={c.bookId} />
             <div className="flex items-center gap-3">
               <button className="btn-ghost" onClick={async () => {
                 setNarrError(null)
                 try {
-                  const n = await resolveNarrative(narr.year, narr.moment, narr.placeAfter, narr.atStart)
+                  const n = await resolveNarrative(narr.year, narr.moment, c.bookId, narr.placeAfter, narr.atStart)
                   await onSave({ narrativeLabel: n.label, narrativeSortKey: n.key })
                 } catch (e) { setNarrError((e as Error).message) }
               }}>Enregistrer la date</button>
@@ -310,7 +310,7 @@ function ChapterEditor({ book, parts, chapters, initialTarget, onDone, onPartsCh
     e.preventDefault()
     setError(null)
     try {
-      const n = await resolveNarrative(narr.year, narr.moment, narr.placeAfter, narr.atStart)
+      const n = await resolveNarrative(narr.year, narr.moment, book.id, narr.placeAfter, narr.atStart)
       await post('/api/catalog/chapters/import', {
         bookId: book.id, chapterId: target || null, partId: partId || null, displayNumber: number || null, title, text, filename,
         narrativeLabel: n.label, narrativeSortKey: n.key,
@@ -357,7 +357,7 @@ function ChapterEditor({ book, parts, chapters, initialTarget, onDone, onPartsCh
       )}
       <div><label className="label">Titre</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} required /></div>
       {!target && (
-        <div className="md:col-span-2"><DateInput value={narr} onChange={setNarr} label="Année narrative" /></div>
+        <div className="md:col-span-2"><DateInput value={narr} onChange={setNarr} label="Année narrative" fixedBook={book.id} /></div>
       )}
       <div className="md:col-span-2">
         <label className="label">Texte (saisie directe) ou fichier .txt / .md</label>

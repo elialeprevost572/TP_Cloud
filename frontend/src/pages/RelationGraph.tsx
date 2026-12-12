@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useApi } from '../hooks'
-import { INDICATORS, kindColor, kindLabel, indicatorText, type Graph, type IndicatorKey, type Relation, type RelationKinds } from '../relations'
+import { INDICATORS, kindColor, kindLabel, type Graph, type IndicatorKey, type Relation, type RelationKinds } from '../relations'
 import type { CharacterSummary } from '../types'
+import RelationCard from '../components/RelationCard'
 import ScopeFilter from '../components/ScopeFilter'
 import { useScope } from '../scope'
 
@@ -51,10 +52,14 @@ export default function RelationGraph() {
   const nav = useNavigate()
   const sc = useScope()
   const [kind, setKind] = useState('')
-  const [center, setCenter] = useState('')
+  const [search] = useSearchParams()
+  // Depuis une fiche personnage : « Voir ses relations dans le graphe » centre le graphe sur lui
+  const [center, setCenter] = useState(search.get('center') ?? '')
   const [depth, setDepth] = useState('1')
   const [metric, setMetric] = useState<IndicatorKey>('att')
-  const [selected, setSelected] = useState<Relation | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // Le visuel est replié par défaut (il devient illisible quand les relations s'accumulent) ; un clic l'affiche
+  const [showGraph, setShowGraph] = useState(!!search.get('center'))
 
   const params = sc.params()
   if (kind) params.set('kind', kind)
@@ -64,6 +69,7 @@ export default function RelationGraph() {
   const people = useApi<CharacterSummary[]>('/api/characters')
 
   const g = graph.data
+  const selected = g?.edges.find((e) => e.id === selectedId) ?? null
   const pos = useMemo(() => {
     if (!g) return {}
     const ids = g.nodes.map((n) => n.id)
@@ -104,7 +110,12 @@ export default function RelationGraph() {
       {sc.scope.year && <p className="rounded bg-indigo-50 p-2 text-sm text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">Seules les relations et relevés connus à cette date sont affichés{sc.scope.reader ? ', sans les relations secrètes ni les faits non confirmés' : ''}.</p>}
       {graph.error && <p className="text-red-600">{graph.error}</p>}
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_18rem]">
+      <div className="card flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm">{g ? `${g.nodes.length} personnage(s), ${g.edges.length} relation(s) avec ces filtres.` : 'Chargement…'}
+          {!showGraph && <span className="text-stone-500"> Affinez avec les filtres puis affichez le graphe pour consulter et modifier les relations.</span>}</p>
+        <button className="btn" onClick={() => setShowGraph(!showGraph)}>{showGraph ? 'Masquer le graphe' : 'Afficher le graphe'}</button>
+      </div>
+      {showGraph && (<div className="grid gap-4 lg:grid-cols-[1fr_18rem]">
         <div className="card overflow-hidden p-0">
           {g && g.nodes.length === 0 && <p className="p-6 text-sm text-stone-500">Aucune relation à afficher. Créez-en depuis l’onglet « Relations » d’une fiche personnage.</p>}
           <svg viewBox={`0 0 ${W} ${H}`} className="w-full">
@@ -119,9 +130,9 @@ export default function RelationGraph() {
               const width = v < 0 ? 1.5 : 1 + v / 12
               const d = `M${s.a.x},${s.a.y} Q${s.cx},${s.cy} ${s.b.x},${s.b.y}`
               return (
-                <g key={e.id} onClick={() => setSelected(e)} className="cursor-pointer">
+                <g key={e.id} onClick={() => setSelectedId(e.id)} className="cursor-pointer">
                   <path d={d} stroke="transparent" strokeWidth={14} fill="none" />
-                  <path d={d} stroke={kindColor(e.kind)} strokeWidth={width} fill="none" opacity={selected && selected.id !== e.id ? 0.35 : 0.9}
+                  <path d={d} stroke={kindColor(e.kind)} strokeWidth={width} fill="none" opacity={selectedId && selectedId !== e.id ? 0.35 : 0.9}
                     strokeDasharray={e.visibility === 'SECRETE' ? '6 4' : undefined}
                     markerEnd={ab ? 'url(#arrow)' : undefined} markerStart={ba ? 'url(#arrow)' : undefined} />
                 </g>
@@ -131,7 +142,7 @@ export default function RelationGraph() {
               const p = pos[n.id]
               if (!p) return null
               return (
-                <g key={n.id} transform={`translate(${p.x},${p.y})`} className="cursor-pointer" onClick={() => nav(`/characters/${n.id}?tab=relations`)}>
+                <g key={n.id} transform={`translate(${p.x},${p.y})`} className="cursor-pointer" onClick={() => nav(`/characters/${n.id}?tab=bio`)}>
                   <circle r={n.id === center ? 12 : 8} fill={n.id === center ? '#4f46e5' : '#fff'} stroke="#4f46e5" strokeWidth={2} />
                   <text y={-14} textAnchor="middle" className="fill-stone-800 text-[11px] dark:fill-stone-200">{n.name}</text>
                 </g>
@@ -145,17 +156,11 @@ export default function RelationGraph() {
             {usedKinds.map((k) => <div key={k} className="flex items-center gap-2"><span className="inline-block h-1 w-6" style={{ background: kindColor(k) }} />{kindLabel(k)}</div>)}
             <p className="text-xs text-stone-500">Trait pointillé : relation secrète. Flèche : relevé du sentiment dans ce sens.</p>
           </div>
-          {selected && (
-            <div className="card space-y-1 text-sm">
-              <h2 className="font-semibold">{selected.characterAName} ↔ {selected.characterBName}</h2>
-              <div><span className="tag">{kindLabel(selected.kind)}</span></div>
-              <div><span className="label">{selected.characterAName} → {selected.characterBName}</span>{indicatorText(selected.latest.aToB)}</div>
-              <div><span className="label">{selected.characterBName} → {selected.characterAName}</span>{indicatorText(selected.latest.bToA)}</div>
-              <Link className="text-indigo-600 underline" to={`/characters/${selected.characterAId}?tab=relations`}>Ouvrir la fiche de {selected.characterAName}</Link>
-            </div>
-          )}
+          {selected
+            ? <RelationCard key={selected.id} relation={selected} readonly={!!sc.scope.year} onChanged={() => void graph.reload()} onDeleted={() => setSelectedId(null)} />
+            : <p className="card text-sm text-stone-500">Cliquez sur un lien pour voir le détail de la relation, ajouter un relevé ou un événement. Un clic sur un personnage ouvre sa fiche.</p>}
         </aside>
-      </div>
+      </div>)}
     </div>
   )
 }

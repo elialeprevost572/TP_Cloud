@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +62,7 @@ public class BingoBookService {
         d.put("year", r.get(prefix + "year"));
         d.put("label", r.get(prefix + "label"));
         d.put("sortKey", r.get(prefix + "sort_key"));
+        d.put("bookId", r.get(prefix + "book_id"));
         return d;
     }
 
@@ -115,8 +117,8 @@ public class BingoBookService {
         // 2 et 3 : appartenances et filiation
         var memberships = jdbc.sql(("""
                 select m.relation_kind, m.role, m.validation_status, m.comment, o.name as organization, o.org_type,
-                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key,
-                       t.year as t_year, t.label as t_label, t.sort_key as t_sort_key
+                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, f.book_id as f_book_id,
+                       t.year as t_year, t.label as t_label, t.sort_key as t_sort_key, t.book_id as t_book_id
                 from organization_memberships m join organizations o on o.id = m.organization_id
                 left join narrative_dates f on f.id = m.from_date_id left join narrative_dates t on t.id = m.to_date_id
                 where m.character_id = :c""" + statusFilter.formatted("m.validation_status") + " order by f.sort_key nulls first"))
@@ -139,8 +141,8 @@ public class BingoBookService {
 
         var commands = filterDated(jdbc.sql(("""
                 select p.function, p.validation_status, p.comment, o.name as organization,
-                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key,
-                       t.year as t_year, t.label as t_label, t.sort_key as t_sort_key
+                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, f.book_id as f_book_id,
+                       t.year as t_year, t.label as t_label, t.sort_key as t_sort_key, t.book_id as t_book_id
                 from command_positions p left join organizations o on o.id = p.organization_id
                 left join narrative_dates f on f.id = p.from_date_id left join narrative_dates t on t.id = p.to_date_id
                 where p.character_id = :c""" + statusFilter.formatted("p.validation_status") + " order by f.sort_key nulls first"))
@@ -148,7 +150,7 @@ public class BingoBookService {
 
         // 5 : chaîne de rangs
         var rankRows = jdbc.sql(("""
-                select r.code, r.position, h.validation_status, h.comment, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key
+                select r.code, r.position, h.validation_status, h.comment, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key, d.book_id as d_book_id
                 from character_rank_history h join ranks r on r.id = h.rank_id join narrative_dates d on d.id = h.date_id
                 where h.character_id = :c""" + statusFilter.formatted("h.validation_status") + " order by d.sort_key, r.position"))
                 .param("c", cid).query().listOfRows();
@@ -183,8 +185,8 @@ public class BingoBookService {
         // 6 à 9 : objets, spécialités, pouvoirs, techniques
         var weapons = filterDated(jdbc.sql(("""
                 select wp.name, wp.weapon_type as category, wp.description, o.validation_status, o.acquisition_mode, o.mastery_level,
-                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key,
-                       t.year as t_year, t.label as t_label, t.sort_key as t_sort_key
+                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, f.book_id as f_book_id,
+                       t.year as t_year, t.label as t_label, t.sort_key as t_sort_key, t.book_id as t_book_id
                 from weapon_ownership o join weapons wp on wp.id = o.weapon_id
                 left join narrative_dates f on f.id = o.from_date_id left join narrative_dates t on t.id = o.to_date_id
                 where o.character_id = :c""" + statusFilter.formatted("o.validation_status") + " order by f.sort_key nulls first, wp.name"))
@@ -193,15 +195,15 @@ public class BingoBookService {
                 .param("c", cid).query(String.class).list();
         var powers = filterDated(jdbc.sql(("""
                 select p.name, p.description, cp.validation_status, cp.mastery_level, cp.restrictions,
-                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key,
-                       t.year as t_year, t.label as t_label, t.sort_key as t_sort_key
+                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, f.book_id as f_book_id,
+                       t.year as t_year, t.label as t_label, t.sort_key as t_sort_key, t.book_id as t_book_id
                 from character_powers cp join powers p on p.id = cp.power_id left join narrative_dates f on f.id = cp.from_date_id
                 left join narrative_dates t on t.id = cp.lost_date_id
                 where cp.character_id = :c""" + statusFilter.formatted("cp.validation_status") + " order by f.sort_key nulls first, p.name"))
                 .param("c", cid).query().listOfRows(), k, true);
         var techniques = filterDated(jdbc.sql(("""
                 select t.name, t.description, t.category, t.is_ultimate, u.validation_status,
-                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key
+                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, f.book_id as f_book_id
                 from technique_users u join techniques t on t.id = u.technique_id left join narrative_dates f on f.id = u.first_mastery_date_id
                 where u.character_id = :c""" + statusFilter.formatted("u.validation_status") + " order by t.category nulls first, f.sort_key nulls first, t.name"))
                 .param("c", cid).query().listOfRows(), k, false);
@@ -223,8 +225,8 @@ public class BingoBookService {
         for (var r : jdbc.sql(("""
                 select i.injury_type, i.location, i.severity, i.consequences, i.treatment, i.permanent_effects, i.validation_status,
                        h.id as healer_id, h.display_name as healer,
-                       d.year as d_year, d.label as d_label, d.sort_key as d_sort_key,
-                       x.year as x_year, x.label as x_label, x.sort_key as x_sort_key
+                       d.year as d_year, d.label as d_label, d.sort_key as d_sort_key, d.book_id as d_book_id,
+                       x.year as x_year, x.label as x_label, x.sort_key as x_sort_key, x.book_id as x_book_id
                 from injuries i left join narrative_dates d on d.id = i.date_id left join narrative_dates x on x.id = i.healed_date_id
                 left join characters h on h.id = i.healer_id and h.deleted_at is null
                 where i.character_id = :c""" + statusFilter.formatted("i.validation_status") + " order by d.sort_key nulls first"))
@@ -253,11 +255,11 @@ public class BingoBookService {
         // 12 : événements (participations directes + événements des relevés)
         var events = new ArrayList<Map<String, Object>>();
         for (var e : jdbc.sql("""
-                select e.name, e.category, p.role, e.validation_status, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key
+                select e.name, e.category, p.role, e.validation_status, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key, d.book_id as d_book_id
                 from event_participants p join events e on e.id = p.event_id left join narrative_dates d on d.id = e.date_id
-                where p.character_id = :c and e.category not in (@LIFE@)
+                where p.character_id = :c and e.category not in (@LIFE@) and (p.role is null or p.role not in (@LIFE@))
                 union
-                select distinct e.name, e.category, s.role_in_event as role, e.validation_status, d.year, d.label, d.sort_key
+                select distinct e.name, e.category, s.role_in_event as role, e.validation_status, d.year, d.label, d.sort_key, d.book_id
                 from stat_snapshots s join events e on e.id = s.event_id left join narrative_dates d on d.id = e.date_id
                 where s.character_id = :c
                 order by d_sort_key nulls first
@@ -276,7 +278,7 @@ public class BingoBookService {
         for (var r : jdbc.sql(("""
                 select case when r.rescued_id = :c then 'SAUVE_PAR' else 'A_SAUVE' end as direction,
                        o.id as other_id, o.display_name as other_name, r.danger, r.validation_status,
-                       d.year as d_year, d.label as d_label, d.sort_key as d_sort_key
+                       d.year as d_year, d.label as d_label, d.sort_key as d_sort_key, d.book_id as d_book_id
                 from rescues r join characters o on o.id = case when r.rescued_id = :c then r.rescuer_id else r.rescued_id end
                 left join narrative_dates d on d.id = r.date_id
                 where (r.rescued_id = :c or r.rescuer_id = :c)""" + statusFilter.formatted("r.validation_status") + " order by d.sort_key nulls first, o.display_name"))
@@ -296,9 +298,9 @@ public class BingoBookService {
         var departures = new ArrayList<Map<String, Object>>();
         String narrativeStatus = "VIVANT";
         for (var e : jdbc.sql("""
-                select e.name, e.category, e.description, e.validation_status, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key
+                select e.name, case when e.category in (@LIFE@) then e.category else p.role end as category, e.description, e.validation_status, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key, d.book_id as d_book_id
                 from event_participants p join events e on e.id = p.event_id left join narrative_dates d on d.id = e.date_id
-                where p.character_id = :c and e.category in (@LIFE@) order by d.sort_key nulls first
+                where p.character_id = :c and (e.category in (@LIFE@) or p.role in (@LIFE@)) order by d.sort_key nulls first
                 """.replace("@LIFE@", FactsService.LIFE_SQL)).param("c", cid).query().listOfRows()) {
             if (!visible(e.get("d_sort_key"), k) || !pointOk(e.get("d_sort_key"))) continue;
             Map<String, Object> v = new LinkedHashMap<>();
@@ -406,12 +408,10 @@ public class BingoBookService {
     }
 
     public Map<String, Object> statistics(UUID ws, UUID cid, Integer k, boolean excludeRejected, boolean confirmedOnly) {
-        UUID sys = defaults.statSystem(ws);
-        List<String> codes = jdbc.sql("select code from stat_indicators where stat_system_id = :s order by position").param("s", sys).query(String.class).list();
         var snaps = jdbc.sql("""
-                select s.id, s.age_stated, s.physical_state, s.role_in_event, s.comment, s.validation_status,
+                select s.id, s.stat_system_id, s.age_stated, s.physical_state, s.role_in_event, s.comment, s.validation_status,
                        r.code as rank_code, e.name as event_name,
-                       d.year as d_year, d.label as d_label, d.sort_key as d_sort_key
+                       d.year as d_year, d.label as d_label, d.sort_key as d_sort_key, d.book_id as d_book_id
                 from stat_snapshots s join narrative_dates d on d.id = s.date_id
                 left join ranks r on r.id = s.observed_rank_id left join events e on e.id = s.event_id
                 where s.character_id = :c
@@ -424,12 +424,26 @@ public class BingoBookService {
         Map<Object, Map<String, BigDecimal>> bySnap = new LinkedHashMap<>();
         for (var v : values) bySnap.computeIfAbsent(v.get("snapshot_id"), x -> new LinkedHashMap<>()).put((String) v.get("code"), (BigDecimal) v.get("value"));
 
-        List<Map<String, Object>> list = new ArrayList<>();
+        // Chaque relevé suit les indicateurs de l'échelle de son tome ; la liste affichée réunit ceux des relevés montrés
+        Map<Object, List<String>> codesOf = new HashMap<>();
+        java.util.function.Function<Object, List<String>> systemCodes = id -> codesOf.computeIfAbsent(id, x ->
+                jdbc.sql("select code from stat_indicators where stat_system_id = :s order by position").param("s", x).query(String.class).list());
+        List<Map<String, Object>> kept = new ArrayList<>();
+        java.util.LinkedHashSet<String> union = new java.util.LinkedHashSet<>();
         for (var s : snaps) {
             if (!visible(s.get("d_sort_key"), k) || !pointOk(s.get("d_sort_key"))) continue;
             String st = (String) s.get("validation_status");
             if (excludeRejected && ("REJETE".equals(st) || "SUGGESTION_IA".equals(st))) continue;
             if (confirmedOnly && !"CONFIRME".equals(st)) continue;
+            kept.add(s);
+            union.addAll(systemCodes.apply(s.get("stat_system_id")));
+        }
+        if (union.isEmpty()) union.addAll(systemCodes.apply(defaults.effective(Defaults.STATS_KIND, ws, null, null)));
+        List<String> codes = new ArrayList<>(union);
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (var s : kept) {
+            String st = (String) s.get("validation_status");
+            List<String> own = systemCodes.apply(s.get("stat_system_id"));
             Map<String, BigDecimal> vals = bySnap.getOrDefault(s.get("id"), Map.of());
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("id", s.get("id"));
@@ -438,7 +452,7 @@ public class BingoBookService {
             Map<String, Object> ordered = new LinkedHashMap<>();
             for (String code : codes) ordered.put(code, vals.get(code)); // null = inconnu, jamais 0
             v.put("values", ordered);
-            v.put("average", average(vals, codes));
+            v.put("average", average(vals, own));
             v.put("rank", s.get("rank_code"));
             v.put("event", s.get("event_name"));
             v.put("physicalState", s.get("physical_state"));

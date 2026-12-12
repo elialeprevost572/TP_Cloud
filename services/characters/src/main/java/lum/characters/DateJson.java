@@ -16,6 +16,7 @@ final class DateJson {
         d.put("year", row.get(prefix + "year"));
         d.put("label", row.get(prefix + "label"));
         d.put("sortKey", row.get(prefix + "sort_key"));
+        d.put("bookId", row.get(prefix + "book_id"));
         return d;
     }
 

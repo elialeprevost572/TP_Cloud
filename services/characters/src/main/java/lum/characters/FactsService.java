@@ -66,8 +66,9 @@ public class FactsService {
     @Transactional
     public UUID addRank(UUID ws, UUID cid, RankIn r) {
         if (r.code() == null || r.code().isBlank()) throw ApiException.badRequest("Code de rang requis");
-        UUID rankId = defaults.rankId(ws, r.code().strip());
-        if (rankId == null) rankId = defaults.addRank(ws, r.code().strip());
+        UUID book = r.date() == null ? null : r.date().bookId();
+        UUID rankId = defaults.rankId(ws, book, r.code().strip());
+        if (rankId == null) rankId = defaults.addRank(ws, book, r.code().strip());
         UUID dateId = date(ws, r.date());
         if (dateId == null) throw ApiException.badRequest("Une date (année) est requise pour un rang");
         var dup = jdbc.sql("select id from character_rank_history where character_id = :c and rank_id = :r and date_id = :d")
@@ -85,15 +86,16 @@ public class FactsService {
     public UUID addSnapshot(UUID ws, UUID cid, SnapshotIn s) {
         UUID dateId = date(ws, s.date());
         if (dateId == null) throw ApiException.badRequest("Une date (année) est requise pour un relevé");
-        UUID sys = defaults.statSystem(ws);
+        UUID book = s.date() == null ? null : s.date().bookId();
+        UUID sys = defaults.effective(Defaults.STATS_KIND, ws, null, book);
         var limits = jdbc.sql("select min_value, max_value from stat_systems where id = :s").param("s", sys).query().singleRow();
         BigDecimal min = (BigDecimal) limits.get("min_value");
         BigDecimal max = (BigDecimal) limits.get("max_value");
         UUID snap = UUID.randomUUID();
         UUID rank = null;
         if (s.rankCode() != null && !s.rankCode().isBlank()) {
-            rank = defaults.rankId(ws, s.rankCode().strip());
-            if (rank == null) rank = defaults.addRank(ws, s.rankCode().strip());
+            rank = defaults.rankId(ws, book, s.rankCode().strip());
+            if (rank == null) rank = defaults.addRank(ws, book, s.rankCode().strip());
         }
         UUID eventId = s.eventName() == null || s.eventName().isBlank() ? null : event(ws, s.eventName(), "AUTRE", s.date(), null);
         jdbc.sql("""
@@ -162,9 +164,16 @@ public class FactsService {
     /** Événement nommé (bataille, décès…), créé une fois par nom et par date. */
     public UUID event(UUID ws, String name, String category, D d, String description) {
         UUID dateId = date(ws, d);
-        var existing = jdbc.sql("select id from events where workspace_id = :w and name = :n and date_id is not distinct from :d")
-                .param("w", ws).param("n", name).param("d", dateId).query(UUID.class).optional();
-        if (existing.isPresent()) return existing.get();
+        var existing = jdbc.sql("select id, category from events where workspace_id = :w and name = :n and date_id is not distinct from :d")
+                .param("w", ws).param("n", name).param("d", dateId).query().listOfRows();
+        if (!existing.isEmpty()) {
+            UUID found = (UUID) existing.get(0).get("id");
+            // Un événement créé comme simple « événement associé » (catégorie AUTRE) qui devient un décès, une défection… prend cette catégorie :
+            // sinon le changement de statut ne serait jamais pris en compte ni supprimable
+            if ("AUTRE".equals(existing.get(0).get("category")) && category != null && !"AUTRE".equals(category))
+                jdbc.sql("update events set category = :c where id = :i").param("c", category).param("i", found).update();
+            return found;
+        }
         UUID id = UUID.randomUUID();
         jdbc.sql("insert into events(id, workspace_id, name, description, category, date_id) values (:i,:w,:n,:de,:c,:d)")
                 .param("i", id).param("w", ws).param("n", name).param("de", description).param("c", category).param("d", dateId).update();
@@ -286,21 +295,31 @@ public class FactsService {
         Object label = m.get("label");
         Object ord = m.get("ordinal");
         Object after = m.get("placeAfter");
+        Object book = m.get("bookId");
+        UUID bookId = null;
+        if (book != null && !book.toString().isBlank()) {
+            try { bookId = UUID.fromString(book.toString()); } catch (IllegalArgumentException e) { throw ApiException.badRequest("Identifiant de tome invalide"); }
+        }
         return new D(y.intValue(), label == null ? null : label.toString(), ord instanceof Number n ? n.intValue() : null,
-                after == null ? null : after.toString(), Boolean.TRUE.equals(m.get("atStart")));
+                after == null ? null : after.toString(), Boolean.TRUE.equals(m.get("atStart")), bookId);
     }
 
     public List<Map<String, Object>> rankEntries(UUID ws, UUID cid) {
         List<Map<String, Object>> out = new java.util.ArrayList<>();
         for (var r : jdbc.sql("""
-                select h.id, r.code, h.validation_status, h.comment, d.year, d.label, d.sort_key
+                select h.id, r.code, h.validation_status, h.comment, d.year, d.label, d.sort_key, d.book_id
                 from character_rank_history h join ranks r on r.id = h.rank_id join narrative_dates d on d.id = h.date_id
                 where h.character_id = :c and h.workspace_id = :w order by d.sort_key, r.position
                 """).param("c", cid).param("w", ws).query().listOfRows()) {
             Map<String, Object> v = new java.util.LinkedHashMap<>();
             v.put("id", r.get("id"));
             v.put("code", r.get("code"));
-            v.put("date", Map.of("year", r.get("year"), "label", r.get("label") == null ? "" : r.get("label"), "sortKey", r.get("sort_key")));
+            Map<String, Object> dt = new java.util.LinkedHashMap<>();
+            dt.put("year", r.get("year"));
+            dt.put("label", r.get("label") == null ? "" : r.get("label"));
+            dt.put("sortKey", r.get("sort_key"));
+            dt.put("bookId", r.get("book_id"));
+            v.put("date", dt);
             v.put("validationStatus", r.get("validation_status"));
             v.put("comment", r.get("comment"));
             out.add(v);
@@ -318,13 +337,18 @@ public class FactsService {
         UUID dateId = (UUID) row.get(0).get("date_id");
         for (String k : body.keySet())
             if (!List.of("code", "date", "status", "comment").contains(k)) throw ApiException.badRequest("Champ non modifiable : " + k);
+        UUID book = jdbc.sql("select book_id from narrative_dates where id = :d").param("d", dateId).query(UUID.class).optional().orElse(null);
+        if (body.containsKey("date")) {
+            D when = dateFromJson(body.get("date"));
+            book = when.bookId();
+            dateId = date(ws, when);
+        }
         if (body.containsKey("code")) {
             String code = body.get("code") == null ? "" : body.get("code").toString().strip();
             if (code.isEmpty()) throw ApiException.badRequest("Code de rang requis");
-            rankId = defaults.rankId(ws, code);
-            if (rankId == null) rankId = defaults.addRank(ws, code);
+            rankId = defaults.rankId(ws, book, code);
+            if (rankId == null) rankId = defaults.addRank(ws, book, code);
         }
-        if (body.containsKey("date")) dateId = date(ws, dateFromJson(body.get("date")));
         var clash = jdbc.sql("select count(*) from character_rank_history where character_id = :c and rank_id = :r and date_id = :d and id <> :i")
                 .param("c", cid).param("r", rankId).param("d", dateId).param("i", entryId).query(Long.class).single();
         if (clash > 0) throw new ApiException(org.springframework.http.HttpStatus.CONFLICT, "Ce rang existe déjà à cette date");
@@ -350,8 +374,13 @@ public class FactsService {
         for (String k : body.keySet()) if (!known.contains(k)) throw ApiException.badRequest("Champ non modifiable : " + k);
 
         D date = null;
+        UUID book = jdbc.sql("select d.book_id from stat_snapshots s join narrative_dates d on d.id = s.date_id where s.id = :i").param("i", snapshotId).query(UUID.class).optional().orElse(null);
         if (body.containsKey("date")) {
             date = dateFromJson(body.get("date"));
+            // Changer de tome change l'échelle : un relevé garde les indicateurs de son tome d'origine
+            if (!java.util.Objects.equals(book, date.bookId()) && !defaults.effective(Defaults.STATS_KIND, ws, null, date.bookId()).equals(sys))
+                throw ApiException.badRequest("Ce tome n'utilise pas les mêmes statistiques : recréez le relevé dans ce tome.");
+            book = date.bookId();
             jdbc.sql("update stat_snapshots set date_id = :d where id = :i").param("d", date(ws, date)).param("i", snapshotId).update();
         }
         if (body.containsKey("ageStated")) {
@@ -363,8 +392,8 @@ public class FactsService {
             Object c = body.get("rankCode");
             UUID rank = null;
             if (c != null && !c.toString().isBlank()) {
-                rank = defaults.rankId(ws, c.toString().strip());
-                if (rank == null) rank = defaults.addRank(ws, c.toString().strip());
+                rank = defaults.rankId(ws, book, c.toString().strip());
+                if (rank == null) rank = defaults.addRank(ws, book, c.toString().strip());
             }
             jdbc.sql("update stat_snapshots set observed_rank_id = :r where id = :i").param("r", rank).param("i", snapshotId).update();
         }
@@ -381,8 +410,8 @@ public class FactsService {
             Object n = body.get("eventName");
             UUID ev = null;
             if (n != null && !n.toString().isBlank()) {
-                D when = date != null ? date : jdbc.sql("select d.year, d.label, d.ordinal from stat_snapshots s join narrative_dates d on d.id = s.date_id where s.id = :i")
-                        .param("i", snapshotId).query((rs, i) -> new D(rs.getInt("year"), rs.getString("label"), rs.getInt("ordinal"))).single();
+                D when = date != null ? date : jdbc.sql("select d.year, d.label, d.ordinal, d.book_id from stat_snapshots s join narrative_dates d on d.id = s.date_id where s.id = :i")
+                        .param("i", snapshotId).query((rs, i) -> new D(rs.getInt("year"), rs.getString("label"), rs.getInt("ordinal"), null, null, rs.getObject("book_id", UUID.class))).single();
                 ev = event(ws, n.toString().strip(), "AUTRE", when, null);
             }
             jdbc.sql("update stat_snapshots set event_id = :e where id = :i").param("e", ev).param("i", snapshotId).update();
@@ -444,7 +473,7 @@ public class FactsService {
         List<Map<String, Object>> out = new java.util.ArrayList<>();
         for (var r : jdbc.sql("""
                 select p.id, p.function, p.validation_status, p.comment, o.id as org_id, o.name as organization,
-                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, t.year as t_year, t.label as t_label, t.sort_key as t_sort_key
+                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, f.book_id as f_book_id, t.year as t_year, t.label as t_label, t.sort_key as t_sort_key, t.book_id as t_book_id
                 from command_positions p left join organizations o on o.id = p.organization_id
                 left join narrative_dates f on f.id = p.from_date_id left join narrative_dates t on t.id = p.to_date_id
                 where p.character_id = :c and p.workspace_id = :w order by f.sort_key nulls first, p.function

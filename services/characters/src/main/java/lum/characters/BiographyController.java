@@ -189,7 +189,7 @@ public class BiographyController {
         origins.put("familyNote", c.get("family_note"));
         List<Map<String, Object>> parents = new ArrayList<>();
         for (var r : jdbc.sql("""
-                select o.name as organization, m.validation_status, f.year as f_year, f.label as f_label, f.sort_key as f_sort_key
+                select o.name as organization, m.validation_status, f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, f.book_id as f_book_id
                 from organization_memberships m join organizations o on o.id = m.organization_id left join narrative_dates f on f.id = m.from_date_id
                 where m.character_id = :c and m.relation_kind = 'PARENT' order by f.sort_key nulls first, o.name
                 """).param("c", id).query().listOfRows()) {
@@ -228,7 +228,7 @@ public class BiographyController {
         }
         sections.put("secrets", secrets);
         origins.put("places", jdbc.sql("""
-                select p.id as place_id, p.name, cp.relation, f.year as f_year, f.label as f_label, f.sort_key as f_sort_key
+                select p.id as place_id, p.name, cp.relation, f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, f.book_id as f_book_id
                 from character_places cp join places p on p.id = cp.place_id left join narrative_dates f on f.id = cp.from_date_id
                 where cp.character_id = :c and (cast(:k as int) is null or f.sort_key is null or f.sort_key <= :k)
                 order by f.sort_key nulls first, p.name
@@ -249,8 +249,8 @@ public class BiographyController {
         sections.put("appearances", appearances);
         sections.put("quotations", visibleRows("quotations", w, id, "date", k, reader));
         sections.put("plotlines", jdbc.sql("""
-                select p.id, p.title, p.plot_type, p.status, p.description, pc.role, s.year as s_year, s.label as s_label, s.sort_key as s_sort_key,
-                       e.year as e_year, e.label as e_label, e.sort_key as e_sort_key
+                select p.id, p.title, p.plot_type, p.status, p.description, pc.role, s.year as s_year, s.label as s_label, s.sort_key as s_sort_key, s.book_id as s_book_id,
+                       e.year as e_year, e.label as e_label, e.sort_key as e_sort_key, e.book_id as e_book_id
                 from plotline_characters pc join plotlines p on p.id = pc.plotline_id and p.deleted_at is null
                   left join narrative_dates s on s.id = p.start_date_id left join narrative_dates e on e.id = p.end_date_id
                 where pc.character_id = :c and (cast(:k as int) is null or s.sort_key is null or s.sort_key <= :k)

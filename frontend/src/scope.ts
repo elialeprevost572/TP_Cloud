@@ -25,7 +25,12 @@ export function useScope(initial: Partial<Scope> = {}) {
       if (!sOk) { n.seriesId = ''; n.bookId = ''; n.partId = ''; n.chapterId = '' } else if (!bOk) { n.bookId = ''; n.partId = ''; n.chapterId = '' }
     }
     if ('seriesId' in patch && n.bookId && (books.data ?? []).find((b) => b.id === n.bookId)?.seriesId !== n.seriesId && n.seriesId) { n.bookId = ''; n.partId = ''; n.chapterId = '' }
-    if ('bookId' in patch) { n.partId = ''; n.chapterId = '' }
+    if ('bookId' in patch) {
+      n.partId = ''; n.chapterId = ''
+      // Remonter la hiérarchie : choisir un tome renseigne sa série
+      const b = (books.data ?? []).find((x) => x.id === n.bookId)
+      if (b?.seriesId) n.seriesId = b.seriesId
+    }
     if ('partId' in patch) n.chapterId = ''
     return n
   })
@@ -53,7 +58,14 @@ export function useScope(initial: Partial<Scope> = {}) {
     }
     return p
   }
-  return { scope, change, reset: () => setScope(emptyScope), universes: universes.data ?? [], series: seriesList, books: bookList, parts: parts.data ?? [], chapters: chapterList, organizations: organizations.data ?? [], params }
+  // Période étudiée : du premier au dernier jour narratif des chapitres du tome, de la partie ou du chapitre choisis
+  const studied = scope.chapterId ? chapterList.filter((c) => c.id === scope.chapterId) : scope.bookId ? chapterList : []
+  const keys = studied.map((c) => c.narrativeSortKey).filter((k): k is number => !!k)
+  const period = keys.length ? { from: Math.min(...keys), to: Math.max(...keys) } : null
+  const noDates = !!scope.bookId && chapters.data != null && keys.length === 0
+  /** Paramètres de période (« &key_from=…&key_to=… »), vides sans période. */
+  const periodQuery = period ? `&key_from=${period.from}&key_to=${period.to}` : ''
+  return { scope, change, period, noDates, periodQuery, reset: () => setScope(emptyScope), universes: universes.data ?? [], series: seriesList, books: bookList, parts: parts.data ?? [], chapters: chapterList, organizations: organizations.data ?? [], params }
 }
 
 /** Une partie et toutes ses sous-parties. */

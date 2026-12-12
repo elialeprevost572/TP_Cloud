@@ -54,11 +54,61 @@ public class FactsController {
         this.characters = characters;
     }
 
+    // ---- Échelles : globales, propres à une série ou à un tome
+
+    /** Système lu : celui qui s'applique au tome (ou à la série), à défaut l'échelle globale. */
+    private UUID viewing(String kind, UUID seriesId, UUID bookId) {
+        return defaults.effective(kind, WorkspaceContext.require().workspaceId(), seriesId, bookId);
+    }
+
+    /** Système modifié : celui du périmètre exact. Un tome ou une série doit d'abord être personnalisé(e). */
+    private UUID editing(String kind, UUID seriesId, UUID bookId) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        return defaults.own(kind, w, seriesId, bookId).orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
+                "Ce " + (bookId != null ? "tome" : "cette série") + " utilise encore l'échelle héritée : personnalisez-la d'abord pour la modifier."));
+    }
+
+    record ScopeInfo(String source, boolean own) {}
+
+    /** D'où vient l'échelle (rangs ou stats) qui s'applique, et si ce périmètre l'a personnalisée. */
+    @GetMapping("/scales/{kind}/scope")
+    @Transactional
+    public ScopeInfo scope(@PathVariable String kind, @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId) {
+        String k = kindOf(kind);
+        UUID w = WorkspaceContext.require().workspaceId();
+        return new ScopeInfo(defaults.source(k, w, seriesId, bookId), defaults.own(k, w, bookId == null ? seriesId : null, bookId).isPresent());
+    }
+
+    private static String kindOf(String kind) {
+        if (!kind.equals(Defaults.RANKING) && !kind.equals(Defaults.STATS_KIND)) throw ApiException.notFound("Échelle");
+        return kind;
+    }
+
+    /** Personnalise : le tome (ou la série) reçoit sa propre copie de l'échelle dont il hérite. */
+    @PostMapping("/scales/{kind}/override")
+    @Transactional
+    public ScopeInfo customize(@PathVariable String kind, @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        if (seriesId == null && bookId == null) throw ApiException.badRequest("Choisissez une série ou un tome");
+        defaults.customize(kindOf(kind), w, bookId == null ? seriesId : null, bookId);
+        return scope(kind, seriesId, bookId);
+    }
+
+    /** Retour à l'échelle héritée. */
+    @DeleteMapping("/scales/{kind}/override")
+    @Transactional
+    public ScopeInfo restore(@PathVariable String kind, @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId) {
+        UUID w = WorkspaceContext.requireWrite().workspaceId();
+        defaults.removeOverride(kindOf(kind), w, bookId == null ? seriesId : null, bookId);
+        return scope(kind, seriesId, bookId);
+    }
+
     // ---- Échelle de rangs : modifiable par l'utilisateur
+
     @GetMapping("/ranking/ranks")
     @Transactional
-    public List<RankView> ranks() {
-        UUID sys = defaults.rankingSystem(WorkspaceContext.require().workspaceId());
+    public List<RankView> ranks(@RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId) {
+        UUID sys = viewing(Defaults.RANKING, seriesId, bookId);
         return jdbc.sql("select id, code, position, description from ranks where ranking_system_id = :s order by position")
                 .param("s", sys).query(RankView.class).list();
     }
@@ -67,9 +117,8 @@ public class FactsController {
     @PostMapping("/ranking/ranks")
     @ResponseStatus(HttpStatus.CREATED)
     @Transactional
-    public List<RankView> addRank(@RequestBody RankBody b) {
-        UUID w = WorkspaceContext.requireWrite().workspaceId();
-        UUID sys = defaults.rankingSystem(w);
+    public List<RankView> addRank(@RequestBody RankBody b, @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId) {
+        UUID sys = editing(Defaults.RANKING, seriesId, bookId);
         if (b.code() == null || b.code().isBlank()) throw ApiException.badRequest("code requis");
         BigDecimal pos = b.position();
         if (pos == null && b.afterCode() != null) {
@@ -91,13 +140,13 @@ public class FactsController {
         } catch (DuplicateKeyException e) {
             throw new ApiException(HttpStatus.CONFLICT, "Ce rang ou cette position existe déjà");
         }
-        return ranks();
+        return ranks(seriesId, bookId);
     }
 
     @PutMapping("/ranking/ranks/{id}")
     @Transactional
-    public List<RankView> updateRank(@PathVariable UUID id, @RequestBody RankBody b) {
-        UUID sys = defaults.rankingSystem(WorkspaceContext.requireWrite().workspaceId());
+    public List<RankView> updateRank(@PathVariable UUID id, @RequestBody RankBody b, @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId) {
+        UUID sys = editing(Defaults.RANKING, seriesId, bookId);
         try {
             int n = jdbc.sql("update ranks set code = coalesce(:c, code), position = coalesce(:p, position), description = coalesce(:d, description) where id = :i and ranking_system_id = :s")
                     .param("c", b.code()).param("p", b.position()).param("d", b.description()).param("i", id).param("s", sys).update();
@@ -105,49 +154,51 @@ public class FactsController {
         } catch (DuplicateKeyException e) {
             throw new ApiException(HttpStatus.CONFLICT, "Ce rang ou cette position existe déjà");
         }
-        return ranks();
+        return ranks(seriesId, bookId);
     }
 
     @DeleteMapping("/ranking/ranks/{id}")
     @Transactional
-    public List<RankView> deleteRank(@PathVariable UUID id) {
-        UUID sys = defaults.rankingSystem(WorkspaceContext.requireWrite().workspaceId());
+    public List<RankView> deleteRank(@PathVariable UUID id, @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId) {
+        UUID sys = editing(Defaults.RANKING, seriesId, bookId);
         long used = jdbc.sql("select (select count(*) from character_rank_history where rank_id = :i) + (select count(*) from stat_snapshots where observed_rank_id = :i)")
                 .param("i", id).query(Long.class).single();
         if (used > 0) throw new ApiException(HttpStatus.CONFLICT, "Rang utilisé dans l'historique : suppression refusée");
         jdbc.sql("delete from ranks where id = :i and ranking_system_id = :s").param("i", id).param("s", sys).update();
-        return ranks();
+        return ranks(seriesId, bookId);
     }
 
-    // ---- Système de statistiques : limites configurables, aucun plafond par défaut
-    @GetMapping("/stats/system")
-    @Transactional
-    public StatSystemView statSystem() {
-        UUID sys = defaults.statSystem(WorkspaceContext.require().workspaceId());
+    // ---- Système de statistiques : indicateurs et limites configurables, aucun plafond par défaut
+
+    private StatSystemView statView(UUID sys) {
         var s = jdbc.sql("select name, min_value, max_value from stat_systems where id = :s").param("s", sys).query().singleRow();
         return new StatSystemView(sys, (String) s.get("name"), (BigDecimal) s.get("min_value"), (BigDecimal) s.get("max_value"),
                 jdbc.sql("select code, label, position from stat_indicators where stat_system_id = :s order by position")
                         .param("s", sys).query().listOfRows());
     }
 
+    @GetMapping("/stats/system")
+    @Transactional
+    public StatSystemView statSystem(@RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId) {
+        return statView(viewing(Defaults.STATS_KIND, seriesId, bookId));
+    }
+
     /** maxValue absent ou null = pas de plafond. */
     @PutMapping("/stats/system/limits")
     @Transactional
-    public StatSystemView setLimits(@RequestBody LimitsBody b) {
-        UUID sys = defaults.statSystem(WorkspaceContext.requireWrite().workspaceId());
+    public StatSystemView setLimits(@RequestBody LimitsBody b, @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId) {
+        UUID sys = editing(Defaults.STATS_KIND, seriesId, bookId);
         jdbc.sql("update stat_systems set min_value = coalesce(:mn, min_value), max_value = :mx where id = :s")
                 .param("mn", b.minValue()).param("mx", b.maxValue()).param("s", sys).update();
-        return statSystem();
+        return statView(sys);
     }
 
-    /**
-     * Renomme un indicateur (code court et/ou libellé). Les relevés sont rattachés à l'indicateur lui-même : aucune valeur n'est touchée.
-     * Le nombre d'indicateurs ne change pas : une moyenne n'est calculée que si toutes les valeurs sont connues.
-     */
+    /** Renomme un indicateur (code court et/ou libellé). Les relevés sont rattachés à l'indicateur lui-même : aucune valeur n'est touchée. */
     @PatchMapping("/stats/system/indicators/{code}")
     @Transactional
-    public StatSystemView renameIndicator(@PathVariable String code, @RequestBody Map<String, String> body) {
-        UUID sys = defaults.statSystem(WorkspaceContext.requireWrite().workspaceId());
+    public StatSystemView renameIndicator(@PathVariable String code, @RequestBody Map<String, String> body,
+                                          @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId) {
+        UUID sys = editing(Defaults.STATS_KIND, seriesId, bookId);
         var current = jdbc.sql("select id from stat_indicators where stat_system_id = :s and code = :c").param("s", sys).param("c", code).query(UUID.class).optional()
                 .orElseThrow(() -> ApiException.notFound("Indicateur"));
         for (var e : body.entrySet()) {
@@ -167,7 +218,41 @@ public class FactsController {
                 default -> throw ApiException.badRequest("Champ modifiable : code ou label");
             }
         }
-        return statSystem();
+        return statView(sys);
+    }
+
+    /** Ajoute un indicateur au système du tome ou de la série (ou au système global). La moyenne porte alors sur tous les indicateurs. */
+    @PostMapping("/stats/system/indicators")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
+    public StatSystemView addIndicator(@RequestBody Map<String, String> body, @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId) {
+        UUID sys = editing(Defaults.STATS_KIND, seriesId, bookId);
+        String code = body.get("code") == null ? "" : body.get("code").strip().toUpperCase();
+        String label = body.get("label") == null ? "" : body.get("label").strip();
+        if (!code.matches("[A-Z0-9]{2,8}")) throw ApiException.badRequest("Le code est de 2 à 8 lettres ou chiffres");
+        if (label.isEmpty()) throw ApiException.badRequest("Le nom est obligatoire");
+        try {
+            jdbc.sql("insert into stat_indicators(id, stat_system_id, code, label, position) values (:i,:s,:c,:l,(select coalesce(max(position),0)+1 from stat_indicators where stat_system_id = :s))")
+                    .param("i", UUID.randomUUID()).param("s", sys).param("c", code).param("l", label).update();
+        } catch (DuplicateKeyException e) {
+            throw new ApiException(HttpStatus.CONFLICT, "Le code « " + code + " » est déjà pris");
+        }
+        return statView(sys);
+    }
+
+    /** Retire un indicateur, seulement si aucun relevé n'a de valeur pour lui. */
+    @DeleteMapping("/stats/system/indicators/{code}")
+    @Transactional
+    public StatSystemView deleteIndicator(@PathVariable String code, @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId) {
+        UUID sys = editing(Defaults.STATS_KIND, seriesId, bookId);
+        UUID ind = jdbc.sql("select id from stat_indicators where stat_system_id = :s and code = :c").param("s", sys).param("c", code).query(UUID.class).optional()
+                .orElseThrow(() -> ApiException.notFound("Indicateur"));
+        if (jdbc.sql("select count(*) from stat_values where indicator_id = :i").param("i", ind).query(Long.class).single() > 0)
+            throw new ApiException(HttpStatus.CONFLICT, "Des relevés ont une valeur pour « " + code + " » : supprimez-les d'abord.");
+        if (jdbc.sql("select count(*) from stat_indicators where stat_system_id = :s").param("s", sys).query(Long.class).single() <= 1)
+            throw ApiException.badRequest("Il faut garder au moins un indicateur");
+        jdbc.sql("delete from stat_indicators where id = :i").param("i", ind).update();
+        return statView(sys);
     }
 
     // ---- Faits d'un personnage
@@ -355,9 +440,9 @@ public class FactsController {
         characters.requireExists(w, id);
         List<Map<String, Object>> out = new java.util.ArrayList<>();
         for (var r : jdbc.sql("""
-                select e.id, e.name, e.category, e.description, e.validation_status, d.year as d_year, d.label as d_label
+                select e.id, e.name, case when e.category in (@LIFE@) then e.category else p.role end as category, e.description, e.validation_status, d.year as d_year, d.label as d_label
                 from event_participants p join events e on e.id = p.event_id left join narrative_dates d on d.id = e.date_id
-                where p.character_id = :c and e.workspace_id = :w and e.category in (@LIFE@)
+                where p.character_id = :c and e.workspace_id = :w and (e.category in (@LIFE@) or p.role in (@LIFE@))
                 order by d.sort_key nulls first, e.name
                 """.replace("@LIFE@", FactsService.LIFE_SQL)).param("c", id).param("w", w).query().listOfRows()) {
             Map<String, Object> v = new java.util.LinkedHashMap<>();
@@ -382,7 +467,7 @@ public class FactsController {
         int n = jdbc.sql(("""
                 delete from event_participants p using events e
                 where p.event_id = e.id and p.event_id = :e and p.character_id = :c and e.workspace_id = :w
-                  and e.category in (@LIFE@)
+                  and (e.category in (@LIFE@) or p.role in (@LIFE@))
                 """).replace("@LIFE@", FactsService.LIFE_SQL)).param("e", eventId).param("c", id).param("w", w).update();
         if (n == 0) throw ApiException.notFound("Changement de statut");
         jdbc.sql("""

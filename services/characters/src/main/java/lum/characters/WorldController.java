@@ -164,7 +164,7 @@ public class WorldController {
         UUID w = WorkspaceContext.require().workspaceId();
         var rows = jdbc.sql("""
                 select p.id, p.title, p.plot_type, p.status, p.description, p.validation_status,
-                       s.year as s_year, s.label as s_label, s.sort_key as s_sort_key, e.year as e_year, e.label as e_label, e.sort_key as e_sort_key
+                       s.year as s_year, s.label as s_label, s.sort_key as s_sort_key, s.book_id as s_book_id, e.year as e_year, e.label as e_label, e.sort_key as e_sort_key, e.book_id as e_book_id
                 from plotlines p left join narrative_dates s on s.id = p.start_date_id left join narrative_dates e on e.id = p.end_date_id
                 where p.workspace_id = :w and p.deleted_at is null
                   and (cast(:c as uuid) is null or exists (select 1 from plotline_characters x where x.plotline_id = p.id and x.character_id = :c))

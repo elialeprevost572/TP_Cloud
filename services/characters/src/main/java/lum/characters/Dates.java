@@ -15,27 +15,22 @@ public class Dates {
         this.moments = moments;
     }
 
-    /** Trouve ou crée la date. Un moment inconnu de cette année y est placé là où la date le demande (après tel moment, au début, ou à la fin). */
+    /** Trouve ou crée la date (année + moment, dans le tome indiqué). Un moment sans place cette année-là est placé où la date le demande. */
     public UUID findOrCreate(UUID ws, Facts.D d) {
         if (d == null || d.year() == null) return null;
-        if (d.label() == null || d.label().isBlank()) return findOrCreate(ws, d.year(), null, d.ordinal());
-        return moments.place(ws, d.year(), d.label(), d.placeAfter(), Boolean.TRUE.equals(d.atStart()), d.ordinal()).id();
+        if (d.label() == null || d.label().isBlank()) return plain(ws, d.bookId(), d.year());
+        return moments.place(ws, d.bookId(), d.year(), d.label(), d.placeAfter(), Boolean.TRUE.equals(d.atStart()), d.ordinal()).id();
     }
 
-    /** Trouve ou crée la date (année + libellé). @return null si l'année est inconnue. */
-    public UUID findOrCreate(UUID ws, Integer year, String label, Integer ordinal) {
-        if (year == null) return null;
-        if (label != null && !label.isBlank()) return moments.place(ws, year, label, null, false, ordinal).id();
-        var existing = jdbc.sql("select id from narrative_dates where workspace_id = :w and year = :y and label is null")
-                .param("w", ws).param("y", year).query(UUID.class).optional();
+    /** Date sans moment (« 2007 » seul), propre au tome indiqué. */
+    private UUID plain(UUID ws, UUID bookId, int year) {
+        String find = "select id from narrative_dates where workspace_id = :w and year = :y and label is null and book_id is not distinct from cast(:b as uuid)";
+        var existing = jdbc.sql(find).param("w", ws).param("y", year).param("b", bookId).query(UUID.class).optional();
         if (existing.isPresent()) return existing.get();
         UUID id = UUID.randomUUID();
         // Deux requêtes simultanées pour la même date : la seconde ne crée rien et relit la première (index unique expression)
-        int created = jdbc.sql("insert into narrative_dates(id, workspace_id, year, precision, label, ordinal, sort_key) values (:i,:w,:y,'ANNEE',null,0,:k) on conflict do nothing")
-                .param("i", id).param("w", ws).param("y", year).param("k", year * 10000).update();
-        if (created == 0) {
-            return jdbc.sql("select id from narrative_dates where workspace_id = :w and year = :y and label is null").param("w", ws).param("y", year).query(UUID.class).single();
-        }
-        return id;
+        int created = jdbc.sql("insert into narrative_dates(id, workspace_id, book_id, year, precision, label, ordinal, sort_key) values (:i,:w,:b,:y,'ANNEE',null,0,:k) on conflict do nothing")
+                .param("i", id).param("w", ws).param("b", bookId).param("y", year).param("k", year * 10000).update();
+        return created == 0 ? jdbc.sql(find).param("w", ws).param("y", year).param("b", bookId).query(UUID.class).single() : id;
     }
 }

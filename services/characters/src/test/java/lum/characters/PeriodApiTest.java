@@ -59,4 +59,31 @@ class PeriodApiTest extends ApiTestSupport {
         assertEquals("B", sheet.get("currentRank"));
         assertEquals(200, get(a, "/" + c + "/bingo-book").status());
     }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void bilanDUnePeriodePourLesPersonnages() {
+        var a = newAccount();
+        UUID c = post(a, "", Map.of("displayName", "Connor")).id();
+        UUID autre = post(a, "", Map.of("displayName", "Sans donnees")).id();
+        snapshot(a, c, 2006, null, "Arrivée au camp");
+        snapshot(a, c, 2007, "Début d'été", null);
+        snapshot(a, c, 2008, null, null);
+        for (var rank : List.of(Map.of("code", "C", "year", 2006), Map.of("code", "B", "year", 2007), Map.of("code", "A", "year", 2008)))
+            assertEquals(201, post(a, "/" + c + "/ranks", Map.of("code", rank.get("code"), "date", Map.of("year", rank.get("year")))).status());
+
+        var all = get(a, "/period-summary").map();
+        assertEquals(2, ((List<?>) all.get("characters")).size(), "sans période : tous les personnages");
+
+        var tome = get(a, "/period-summary?key_from=20070000&key_to=20070000").map();
+        var rows = (List<Map<String, Object>>) tome.get("characters");
+        assertEquals(1, rows.size(), "sans donnée sur la période : écarté");
+        var row = rows.get(0);
+        assertEquals("C", row.get("rankStart"), "rang atteint avant le tome");
+        assertEquals("B", row.get("rankEnd"));
+        assertEquals(1, ((Number) row.get("rankChanges")).intValue());
+        assertEquals(1, ((Number) row.get("snapshotCount")).intValue());
+        assertEquals(List.of("FOR", "VIT", "TEC", "POU", "END"), tome.get("indicators"));
+        assertEquals(autre.toString().length(), 36);
+    }
 }

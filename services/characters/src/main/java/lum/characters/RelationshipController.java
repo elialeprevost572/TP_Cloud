@@ -110,8 +110,8 @@ public class RelationshipController {
         var rows = jdbc.sql("""
                 select r.id, r.character_a_id, r.character_b_id, ca.display_name as a_name, cb.display_name as b_name,
                        r.kind, r.visibility, r.state, r.reciprocal, r.description, r.validation_status,
-                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key,
-                       t.year as t_year, t.label as t_label, t.sort_key as t_sort_key
+                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, f.book_id as f_book_id,
+                       t.year as t_year, t.label as t_label, t.sort_key as t_sort_key, t.book_id as t_book_id
                 from relationships r
                   join characters ca on ca.id = r.character_a_id join characters cb on cb.id = r.character_b_id
                   left join narrative_dates f on f.id = r.from_date_id left join narrative_dates t on t.id = r.to_date_id
@@ -156,7 +156,7 @@ public class RelationshipController {
         for (var v : out) byId.put(v.get("id"), v);
         var snaps = jdbc.sql("""
                 select s.id, s.relationship_id, s.source_id, s.target_id, s.event_id, e.name as event_name, s.att, s.con, s.res, s.loy, s.ten, s.amo, s.dep, s.com,
-                       s.description, s.chapter_id, s.validation_status, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key
+                       s.description, s.chapter_id, s.validation_status, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key, d.book_id as d_book_id
                 from relationship_snapshots s left join narrative_dates d on d.id = s.date_id left join events e on e.id = s.event_id
                 where s.workspace_id = :w and s.relationship_id in (:ids)
                 order by d.sort_key nulls first, s.created_at
@@ -434,7 +434,7 @@ public class RelationshipController {
         UUID w = WorkspaceContext.require().workspaceId();
         Integer k = key(viewMode, year, ordinal);
         var rows = jdbc.sql("""
-                select e.id, e.kind, e.description, e.chapter_id, e.validation_status, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key
+                select e.id, e.kind, e.description, e.chapter_id, e.validation_status, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key, d.book_id as d_book_id
                 from relationship_events e left join narrative_dates d on d.id = e.date_id
                 where e.workspace_id = :w and e.deleted_at is null
                   and (cast(:c as uuid) is null or exists (select 1 from relationship_event_characters x where x.event_id = e.id and x.character_id = :c))

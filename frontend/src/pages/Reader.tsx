@@ -106,9 +106,9 @@ export default function Reader() {
   const toResolve = (cands.data?.candidates ?? []).filter((x) => x.status === 'AMBIGU' || x.status === 'A_REVOIR')
 
   return (
-    <div className="grid grid-cols-[14rem_1fr_20rem] gap-6">
+    <div className="grid grid-cols-1 gap-6 xl:grid-cols-[14rem_1fr_20rem]">
       {/* Sommaire */}
-      <aside className="sticky top-4 h-fit space-y-1 text-sm">
+      <aside className="xl:sticky xl:top-4 h-fit space-y-1 text-sm">
         <Link to={`/books/${c.bookId}`} className="mb-2 block text-xs text-stone-500 underline">← Livre</Link>
         {(toc.data ?? []).map((t) => (
           <Link key={t.id} to={`/chapters/${t.id}`} className={`block rounded px-2 py-1 ${t.id === c.id ? 'bg-indigo-50 font-semibold dark:bg-indigo-950' : 'hover:bg-stone-100 dark:hover:bg-stone-800'}`}>
@@ -142,7 +142,7 @@ export default function Reader() {
       </article>
 
       {/* Panneau contextuel */}
-      <aside className="sticky top-4 h-fit space-y-4">
+      <aside className="xl:sticky xl:top-4 h-fit space-y-4">
         {panel && <SidePanel id={panel} sheet={sheet} onClose={() => setPanel(null)} />}
 
         {open && (

@@ -175,7 +175,7 @@ function CreateForms({ universes, series, onCreated }: { universes: Universe[]; 
           <option value="universe">Univers</option><option value="series">Série</option><option value="book">Livre ou tome</option>
         </select>
       </div>
-      <div className="min-w-60 flex-1"><label className="label">{kind === 'universe' ? 'Nom' : 'Titre'}</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} required /></div>
+      <div className="min-w-[min(15rem,100%)] flex-1"><label className="label">{kind === 'universe' ? 'Nom' : 'Titre'}</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} required /></div>
       {kind === 'series' && <div className="w-full"><UniversePicker universes={universes} value={choice} onChange={setChoice} autoHint="ceux de ses tomes" /></div>}
       {kind === 'book' && (
         <>

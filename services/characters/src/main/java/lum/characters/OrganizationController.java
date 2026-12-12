@@ -38,8 +38,8 @@ public class OrganizationController {
 
     private static final String SELECT = """
             select o.id, o.name, o.org_type, o.description, o.symbol, o.parent_org_id, p.name as parent_name,
-                   f.year as f_year, f.label as f_label, f.sort_key as f_sort_key,
-                   x.year as x_year, x.label as x_label, x.sort_key as x_sort_key,
+                   f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, f.book_id as f_book_id,
+                   x.year as x_year, x.label as x_label, x.sort_key as x_sort_key, x.book_id as x_book_id,
                    (select count(*) from organization_memberships m join characters c on c.id = m.character_id and c.deleted_at is null
                       where m.organization_id = o.id and m.relation_kind = 'AFFILIATION') as member_count
             from organizations o left join organizations p on p.id = o.parent_org_id
@@ -116,7 +116,7 @@ public class OrganizationController {
         List<Map<String, Object>> members = new ArrayList<>();
         for (var r : jdbc.sql("""
                 select m.id, m.relation_kind, m.role, m.validation_status, c.id as character_id, c.display_name,
-                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, t.year as t_year, t.label as t_label, t.sort_key as t_sort_key
+                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, f.book_id as f_book_id, t.year as t_year, t.label as t_label, t.sort_key as t_sort_key, t.book_id as t_book_id
                 from organization_memberships m join characters c on c.id = m.character_id and c.deleted_at is null
                 left join narrative_dates f on f.id = m.from_date_id left join narrative_dates t on t.id = m.to_date_id
                 where m.organization_id = :o and m.workspace_id = :w order by f.sort_key nulls first, c.display_name
@@ -135,7 +135,7 @@ public class OrganizationController {
         List<Map<String, Object>> commands = new ArrayList<>();
         for (var r : jdbc.sql("""
                 select p.id, p.function, p.validation_status, c.id as character_id, c.display_name,
-                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, t.year as t_year, t.label as t_label, t.sort_key as t_sort_key
+                       f.year as f_year, f.label as f_label, f.sort_key as f_sort_key, f.book_id as f_book_id, t.year as t_year, t.label as t_label, t.sort_key as t_sort_key, t.book_id as t_book_id
                 from command_positions p join characters c on c.id = p.character_id and c.deleted_at is null
                 left join narrative_dates f on f.id = p.from_date_id left join narrative_dates t on t.id = p.to_date_id
                 where p.organization_id = :o and p.workspace_id = :w order by f.sort_key nulls first, c.display_name

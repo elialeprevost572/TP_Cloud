@@ -53,7 +53,7 @@ public class ChildCrud {
             if (f.type() == Type.DATE) {
                 String a = alias(f);
                 sql.append(", ").append(a).append(".year as ").append(a).append("_year, ").append(a).append(".label as ").append(a).append("_label, ")
-                        .append(a).append(".sort_key as ").append(a).append("_sort_key");
+                        .append(a).append(".sort_key as ").append(a).append("_sort_key, ").append(a).append(".book_id as ").append(a).append("_book_id");
                 joins.append(" left join narrative_dates ").append(a).append(" on ").append(a).append(".id = l.").append(f.column());
             } else {
                 sql.append(", l.").append(f.column()).append(" as \"").append(f.key()).append('"');

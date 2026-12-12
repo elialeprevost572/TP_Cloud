@@ -61,7 +61,7 @@ export default function IdentityTab({ d, narrativeStatus, onChange }: { d: Chara
               { key: 'description', label: 'Description générale', type: 'textarea' }, { key: 'familyNote', label: 'Famille mortelle et fratrie', type: 'textarea' },
             ]} />
         ) : (
-          <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-sm">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
             {([['Genre', d.gender], ['Espèce', d.species], ['Origine', d.origin], ['Naissance', d.birthYear],
               ['Importance', `${d.importance} — ${IMPORTANCE_LABELS[d.importance] ?? ''}`], ['Famille', d.familyNote]] as const).map(([k, v]) => (
               <div key={k} className="contents"><dt className="text-stone-500">{k}</dt><dd>{v ?? <span className="text-stone-400">—</span>}</dd></div>

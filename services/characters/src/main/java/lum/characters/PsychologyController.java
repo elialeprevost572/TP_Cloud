@@ -138,7 +138,7 @@ public class PsychologyController {
         } else if (viewMode != null && !"author".equals(viewMode)) throw ApiException.badRequest("view_mode invalide : " + viewMode);
         var indicators = jdbc.sql("select id, code, label from psych_indicators where workspace_id = :w order by position").param("w", w).query().listOfRows();
         var rows = jdbc.sql("""
-                select s.id, s.event_text, s.comment, s.validation_status, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key
+                select s.id, s.event_text, s.comment, s.validation_status, d.year as d_year, d.label as d_label, d.sort_key as d_sort_key, d.book_id as d_book_id
                 from psych_snapshots s left join narrative_dates d on d.id = s.date_id
                 where s.character_id = :c and s.workspace_id = :w and (cast(:k as int) is null or d.sort_key is null or d.sort_key <= :k)
                   and (not :reader or s.validation_status = 'CONFIRME')

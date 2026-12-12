@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { useApi } from '../hooks'
 import { NARRATIVE_STATUS_LABEL, type BingoBook, type Book, type CharacterDetail } from '../types'
+import { CharacterBooks, lastBook, rememberBook } from '../moments'
 import MomentSelect from '../components/MomentSelect'
 import TimelineView from '../components/TimelineView'
 import ScopeFilter from '../components/ScopeFilter'
@@ -37,15 +38,16 @@ export default function CharacterPage() {
   const dated = year ? `?view_mode=${mode}&as_of=${year}&as_of_ordinal=${moment}` : ''
   // Étude par tome / partie / chapitre : la période va de la première à la dernière date narrative des chapitres choisis
   const sc = useScope()
-  const studied = sc.scope.chapterId ? sc.chapters.filter((c) => c.id === sc.scope.chapterId) : sc.scope.bookId ? sc.chapters : []
-  const keys = studied.map((c) => c.narrativeSortKey).filter((k): k is number => !!k)
-  const keyFrom = keys.length ? Math.min(...keys) : null
-  const keyTo = keys.length ? Math.max(...keys) : null
-  const period = keyFrom != null ? `&key_from=${keyFrom}&key_to=${keyTo}` : ''
+  const keyFrom = sc.period?.from ?? null
+  const keyTo = sc.period?.to ?? null
+  const period = sc.periodQuery
   const q = (year ? dated : '?view_mode=author') + period
   const sheet = useApi<BingoBook>(`/api/characters/${characterId}/bingo-book${q}`, [q])
   const detail = useApi<CharacterDetail>(`/api/characters/${characterId}`)
 
+  // Les formulaires de date proposent d'abord les tomes du personnage ; le premier sert de tome par défaut s'il n'y en a pas d'autre en mémoire
+  const myBooks = (detail.data?.books ?? []).map((b) => b.bookId)
+  useEffect(() => { if (myBooks.length > 0 && !myBooks.includes(lastBook())) rememberBook(myBooks[0]) }, [myBooks.join(',')])
   if (sheet.error) return <p className="text-red-600">{sheet.error}</p>
   if (!sheet.data) return <p>Chargement…</p>
   const b = sheet.data
@@ -61,6 +63,7 @@ export default function CharacterPage() {
   }
 
   return (
+    <CharacterBooks.Provider value={myBooks}>
     <div className="space-y-6">
       <nav className="text-sm text-stone-500"><Link to="/characters" className="underline">Personnages</Link> › {b.displayName}</nav>
       <header className="card flex flex-wrap items-start justify-between gap-4">
@@ -79,24 +82,20 @@ export default function CharacterPage() {
           <div><label className="label">Consulter à la date</label>
             <input className="input w-24" type="number" placeholder="année" value={year} onChange={(e) => setYear(e.target.value)} /></div>
           <div><label className="label">Moment</label>
-            <MomentSelect year={year} value={moment} onChange={setMoment} disabled={!year} /></div>
+            <MomentSelect year={year} bookId={sc.scope.bookId} value={moment} onChange={setMoment} disabled={!year} /></div>
           {year && <label className="flex items-center gap-1 text-sm" title="Masque aussi les faits non confirmés et les relations secrètes"><input type="checkbox" checked={reader} onChange={(e) => setReader(e.target.checked)} /> Mode lecteur</label>}
           {year && <button className="btn-ghost" onClick={() => setYear('')}>Mode auteur</button>}
           <button className="btn-ghost" onClick={exportMd}>Exporter (Markdown)</button>
         </div>
       </header>
-      <details className="card" open={!!sc.scope.bookId}>
-        <summary className="cursor-pointer text-sm font-semibold">Étudier par tome, partie ou chapitre{keyFrom != null ? ' — période active' : ''}</summary>
-        <div className="mt-3 space-y-2">
-          <ScopeFilter s={sc} show={{ organization: false, date: false, importance: false }} />
-          {sc.scope.bookId && keyFrom == null && <p className="text-sm text-amber-700">Aucun chapitre de cette sélection n’a de date narrative : renseignez-la dans « Informations » du chapitre pour pouvoir limiter les rangs, statistiques et événements à ce tome.</p>}
-          {keyFrom != null && <p className="text-sm text-stone-500">Rangs, statistiques et événements limités à la période des chapitres choisis ({Math.floor(keyFrom / 10000)}{keyTo != null && Math.floor(keyTo / 10000) !== Math.floor(keyFrom / 10000) ? ` à ${Math.floor(keyTo / 10000)}` : ''}). Le rang atteint avant cette période est rappelé en tête.</p>}
-          {sc.scope.seriesId && !sc.scope.bookId && <p className="text-sm text-stone-500">Choisissez un tome pour limiter l’étude à une période.</p>}
-        </div>
-      </details>
+      <div className="space-y-2">
+        <ScopeFilter s={sc} show={{ organization: false, date: false, importance: false }} title="Étudier par tome, partie ou chapitre" />
+        {sc.noDates && <p className="text-sm text-amber-700">Aucun chapitre de cette sélection n’a de date narrative : renseignez-la dans « Informations » du chapitre pour pouvoir limiter les rangs, statistiques et événements à ce tome.</p>}
+        {keyFrom != null && <p className="text-sm text-stone-500">Rangs, statistiques et événements limités à la période des chapitres choisis ({Math.floor(keyFrom / 10000)}{keyTo != null && Math.floor(keyTo / 10000) !== Math.floor(keyFrom / 10000) ? ` à ${Math.floor(keyTo / 10000)}` : ''}). Le rang atteint avant cette période est rappelé en tête.</p>}
+      </div>
       {year && <p className="rounded bg-indigo-50 p-2 text-sm text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">{reader ? 'Mode lecteur : seuls les faits confirmés et connus à cette date sont affichés ; les secrets et relations secrètes non révélés sont masqués.' : 'Mode chronologique : seuls les faits connus à cette date sont affichés (protection contre les révélations futures).'}</p>}
 
-      <div className="flex gap-2 border-b border-stone-200 dark:border-stone-800">
+      <div className="tabs">
         {TABS.map(([k, l]) => (
           <button key={k} onClick={() => setParams({ tab: k })} className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === k ? 'border-indigo-600 font-semibold' : 'border-transparent text-stone-500'}`}>{l}</button>
         ))}
@@ -110,7 +109,7 @@ export default function CharacterPage() {
         </div>
       )}
       {tab === 'bio' && <BiographyTab characterId={characterId!} query={dated} asOf={!!year} finalSituation={detail.data?.finalSituation} onChange={() => void detail.reload()} />}
-      {tab === 'relations' && <RelationshipsTab characterId={characterId!} query={dated} readonly={!!year} onChange={() => undefined} />}
+      {tab === 'relations' && <RelationshipsTab characterId={characterId!} readonly={!!year} onChange={() => undefined} />}
       {tab === 'psych' && <PsychologyTab characterId={characterId!} query={dated} readonly={!!year} />}
       {tab === 'injuries' && <InjuriesRescuesTab characterId={characterId!} onChange={() => void sheet.reload()} />}
       {tab === 'holdings' && <HoldingsTab characterId={characterId!} onChange={() => void sheet.reload()} />}
@@ -130,6 +129,7 @@ export default function CharacterPage() {
       {tab === 'timeline' && <TimelineView characterId={characterId!} period={period} />}
       {tab === 'identity' && detail.data && <IdentityTab d={detail.data} narrativeStatus={b.narrativeStatus} onChange={() => { void detail.reload(); void sheet.reload() }} />}
     </div>
+    </CharacterBooks.Provider>
   )
 }
 

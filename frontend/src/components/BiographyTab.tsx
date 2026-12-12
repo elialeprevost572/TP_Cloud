@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { patch } from '../api'
 import { useApi } from '../hooks'
 import { IMPORTANCE_LABELS, TRAIT_CATEGORY_LABEL, when, type Biography, type DatedRow, type NarrativeDate } from '../types'
-import { indicatorText, kindLabel, type Relation } from '../relations'
+import { kindLabel, type Relation } from '../relations'
 import ChildList, { type CField } from './ChildList'
 
 const D = (v: unknown) => v as NarrativeDate | null | undefined
@@ -77,16 +77,10 @@ export default function BiographyTab({ characterId, query, asOf, finalSituation,
   void generic
   content.secrets = rows('secrets').length ? <ul className="space-y-1">{rows('secrets').map((r) => <li key={r.id}><b>{String(r.title)}</b>{r.knownBy ? <span className="text-stone-500"> · connu de : {String(r.knownBy)}</span> : null}{D(r.revealed) ? <span className="text-stone-500"> · révélé en {when(D(r.revealed))}</span> : <span className="text-stone-500"> · non révélé</span>}{r.description ? <span className="block text-stone-500">{String(r.description)}</span> : null}</li>)}</ul> : null
   content.plotlines = rows('plotlines').length ? <ul className="space-y-1">{rows('plotlines').map((r) => <li key={r.id}><b>{String(r.title)}</b> <span className="tag">{String(r.type).toLowerCase()}</span> <span className="tag">{String(r.status).toLowerCase().replace('_', ' ')}</span>{r.role ? <span className="text-stone-500"> · {String(r.role)}</span> : null}{r.description ? <span className="block text-stone-500">{String(r.description)}</span> : null}</li>)}</ul> : null
+  // Les relations se lisent dans le graphe (filtrable) : la fiche n'en donne que le nombre et le lien
   const relRows = (s.relations as unknown as Relation[]) ?? []
   content.relations = relRows.length ? (
-    <ul className="space-y-1">{relRows.map((r) => {
-      const meIsA = r.characterAId === characterId
-      const other = meIsA ? r.characterBName : r.characterAName
-      const otherId = meIsA ? r.characterBId : r.characterAId
-      return <li key={r.id}><Link className="text-indigo-600 underline" to={`/characters/${otherId}?tab=relations`}>{other}</Link> <span className="tag">{kindLabel(r.kind)}</span>
-        <span className="text-stone-500"> · lui/elle → {other} : {indicatorText(meIsA ? r.latest.aToB : r.latest.bToA)} · {other} → lui/elle : {indicatorText(meIsA ? r.latest.bToA : r.latest.aToB)}</span></li>
-    })}</ul>) : null
-
+    <p>{relRows.length} relation{relRows.length > 1 ? 's' : ''} ({[...new Set(relRows.map((r) => kindLabel(r.kind)))].slice(0, 5).join(', ')}{new Set(relRows.map((r) => r.kind)).size > 5 ? '…' : ''}) — <Link className="text-indigo-600 underline" to={`/characters/${characterId}?tab=relations`}>consulter et modifier dans l’onglet Relations</Link></p>) : null
   return (
     <div className="space-y-6">
       <div className="card">

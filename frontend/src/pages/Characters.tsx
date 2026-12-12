@@ -54,7 +54,7 @@ export default function Characters() {
       </header>
       <ScopeFilter s={sc} show={{ reader: true }} />
       <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-60 flex-1"><label className="label">Recherche (nom, prénom, alias, sans accents)</label><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="amelie, alatir, will…" /></div>
+        <div className="min-w-[min(15rem,100%)] flex-1"><label className="label">Recherche (nom, prénom, alias, sans accents)</label><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="amelie, alatir, will…" /></div>
         <div><label className="label">Tri</label><select className="input" value={sort} onChange={(e) => setSort(e.target.value as 'first' | 'last' | 'importance')}><option value="first">Par prénom</option><option value="last">Par nom</option><option value="importance">Par importance</option></select></div>
         <div><label className="label">Affichage</label><select className="input" value={view} onChange={(e) => setView(e.target.value as typeof view)}><option value="list">Liste</option><option value="table">Tableau</option><option value="cards">Fiches</option></select></div>
       </div>

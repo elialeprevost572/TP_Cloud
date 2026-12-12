@@ -70,7 +70,7 @@ public class InjuryRescueController {
         for (var r : jdbc.sql("""
                 select i.id, i.injury_type, i.location, i.severity, i.consequences, i.treatment, i.permanent_effects, i.validation_status, i.comment,
                        h.id as healer_id, h.display_name as healer,
-                       d.year as d_year, d.label as d_label, d.sort_key as d_sort_key, x.year as x_year, x.label as x_label, x.sort_key as x_sort_key
+                       d.year as d_year, d.label as d_label, d.sort_key as d_sort_key, d.book_id as d_book_id, x.year as x_year, x.label as x_label, x.sort_key as x_sort_key, x.book_id as x_book_id
                 from injuries i left join narrative_dates d on d.id = i.date_id left join narrative_dates x on x.id = i.healed_date_id
                 left join characters h on h.id = i.healer_id
                 where i.character_id = :c and i.workspace_id = :w order by d.sort_key nulls first, i.created_at
@@ -165,7 +165,7 @@ public class InjuryRescueController {
         for (var r : jdbc.sql("""
                 select r.id, r.rescued_id, r.rescuer_id, r.danger, r.consequences, r.validation_status,
                        a.display_name as rescued_name, b.display_name as rescuer_name,
-                       d.year as d_year, d.label as d_label, d.sort_key as d_sort_key
+                       d.year as d_year, d.label as d_label, d.sort_key as d_sort_key, d.book_id as d_book_id
                 from rescues r join characters a on a.id = r.rescued_id join characters b on b.id = r.rescuer_id
                 left join narrative_dates d on d.id = r.date_id
                 where (r.rescued_id = :c or r.rescuer_id = :c) and r.workspace_id = :w order by d.sort_key nulls first, r.id

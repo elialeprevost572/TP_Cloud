@@ -70,7 +70,7 @@ export default function Registry() {
         <h1 className="text-2xl font-bold">Armes, pouvoirs et techniques</h1>
         <button className="btn" onClick={() => setEditing(editing === 'new' ? null : 'new')}>{tab.newLabel}</button>
       </header>
-      <div className="flex gap-2 border-b border-stone-200 dark:border-stone-800">
+      <div className="tabs">
         {TABS.map((t) => (
           <button key={t.type} onClick={() => { setType(t.type); setEditing(null); setOpen(null) }}
             className={`-mb-px border-b-2 px-3 py-2 text-sm ${type === t.type ? 'border-indigo-600 font-semibold' : 'border-transparent text-stone-500'}`}>{t.label}</button>
@@ -125,7 +125,7 @@ function DetailPanel({ type, id, onChanged }: { type: RegistryType; id: string; 
   const details = Object.entries(d).filter(([k, v]) => !['id', 'name', 'usage', 'holders', 'requiredWeapons', 'requiredPowers'].includes(k) && v != null && v !== '')
   return (
     <div className="space-y-3 border-t border-stone-200 pt-2 text-sm dark:border-stone-800">
-      {details.length > 0 && <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1">{details.map(([k, v]) => <div key={k} className="contents"><dt className="text-stone-500">{FIELDS[type].find((f) => f.key === k)?.label ?? k}</dt><dd className="whitespace-pre-line">{String(v)}</dd></div>)}</dl>}
+      {details.length > 0 && <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">{details.map(([k, v]) => <div key={k} className="contents"><dt className="text-stone-500">{FIELDS[type].find((f) => f.key === k)?.label ?? k}</dt><dd className="whitespace-pre-line">{String(v)}</dd></div>)}</dl>}
       <div><b>Personnages concernés :</b>{' '}
         {d.holders.length ? d.holders.map((h, i) => <span key={h.linkId}>{i > 0 ? ', ' : ''}<Link className="text-indigo-600 underline" to={`/characters/${h.characterId}`}>{h.characterName}</Link></span>) : <span className="text-stone-500">aucun</span>}</div>
       {type === 'techniques' && (

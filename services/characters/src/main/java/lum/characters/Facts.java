@@ -12,8 +12,9 @@ public final class Facts {
      * Date narrative : année seule, ou année + moment. Pour un moment pas encore placé dans cette année, `placeAfter` (nom d'un autre
      * moment de la même année) ou `atStart` en fixe l'ordre ; à défaut le moment va à la fin de l'année.
      */
-    public record D(Integer year, String label, Integer ordinal, String placeAfter, Boolean atStart) {
-        public D(Integer year, String label, Integer ordinal) { this(year, label, ordinal, null, null); }
+    public record D(Integer year, String label, Integer ordinal, String placeAfter, Boolean atStart, UUID bookId) {
+        public D(Integer year, String label, Integer ordinal) { this(year, label, ordinal, null, null, null); }
+        public D(Integer year, String label, Integer ordinal, String placeAfter, Boolean atStart) { this(year, label, ordinal, placeAfter, atStart, null); }
     }
     public record SnapshotIn(D date, Integer ageStated, Map<String, Number> values, String rankCode, String state,
                              String role, String comment, String status, String eventName) {}

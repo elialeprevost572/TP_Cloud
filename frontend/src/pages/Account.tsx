@@ -81,7 +81,7 @@ export default function Account() {
         </ul>
         {canManage && (
           <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void run(() => post('/api/catalog/members', { email, role }), 'Membre ajouté', () => { setEmail(''); void members.reload() }) }}>
-            <input className="input min-w-64 flex-1" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-mail d’un compte existant" required />
+            <input className="input min-w-[min(16rem,100%)] flex-1" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-mail d’un compte existant" required />
             <select className="input w-40" value={role} onChange={(e) => setRole(e.target.value)}>{Object.entries(ROLES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
             <button className="btn">Ajouter</button>
           </form>

@@ -112,7 +112,9 @@ Toutes les données sont saisies à la main dans l'interface. Elles sont conserv
   - [x] lieux hiérarchiques, intrigues, secrets révélés à une date ;
   - [x] consultation à une date (mode chronologique) et mode lecteur sans révélations (faits confirmés seulement, relations secrètes et secrets non révélés masqués) ;
   - [x] progression de lecture, tableau de bord, recherche globale ;
-  - [x] export Markdown du Bingo Book.
+  - [x] export Markdown du Bingo Book ;
+  - [x] échelle de rangs, statistiques militaires et moments de l'année propres à chaque série ou tome (héritage : tome → série → global ; un nouveau tome prend l'échelle globale, ses moments partent vides) ; chaque date porte son tome, donc « 2007 — Bataille de Manhattan » du tome 1 et du tome 2 sont distinctes ;
+  - [x] relations : création depuis la fiche, consultation et édition dans le graphe filtrable.
 - Abandonné : l'importeur de Bingo Book (PDF). Les données sont saisies à la main.
 - Pas encore faits :
   - [ ] import PDF et EPUB (les fichiers sont refusés avec un message clair) ;

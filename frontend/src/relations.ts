@@ -40,5 +40,6 @@ export function kindColor(k: string): string {
   return `hsl(${h} 55% 45%)`
 }
 
+/** Texte lisible d'un relevé : chaque acronyme est suivi de sa signification (« ATT (Attachement) 90 »). */
 export const indicatorText = (s?: RelSnapshot | null) =>
-  s ? INDICATORS.filter(([k]) => s[k] != null).map(([k, c]) => `${c} ${s[k]}`).join(' · ') || 'aucun indicateur renseigné' : 'non renseigné'
+  s ? INDICATORS.filter(([k]) => s[k] != null).map(([k, c, n]) => `${c} (${n}) ${s[k]}`).join(' · ') || 'aucun indicateur renseigné' : 'non renseigné'

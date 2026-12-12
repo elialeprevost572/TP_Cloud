@@ -81,7 +81,7 @@ public class HoldingsController {
             else {
                 String a = "d_" + f.key().toLowerCase(); // PostgreSQL met les identifiants non guillemetés en minuscules
                 sql.append(", ").append(a).append(".year as ").append(a).append("_year, ").append(a).append(".label as ").append(a).append("_label, ")
-                        .append(a).append(".sort_key as ").append(a).append("_sort_key");
+                        .append(a).append(".sort_key as ").append(a).append("_sort_key, ").append(a).append(".book_id as ").append(a).append("_book_id");
                 joins.append(" left join narrative_dates ").append(a).append(" on ").append(a).append(".id = l.").append(f.column());
             }
         }
