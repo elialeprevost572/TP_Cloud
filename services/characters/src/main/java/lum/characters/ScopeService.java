@@ -16,20 +16,25 @@ import org.springframework.stereotype.Component;
 public class ScopeService {
 
     private final JdbcClient jdbc;
+    private final UniverseService universes;
 
-    public ScopeService(JdbcClient jdbc) {
+    public ScopeService(JdbcClient jdbc, UniverseService universes) {
         this.jdbc = jdbc;
+        this.universes = universes;
     }
 
     /** @param asOfKey clé de date narrative (année × 10 000 + ordre) : limite aussi l'appartenance à l'organisation. */
-    public record Scope(UUID seriesId, UUID bookId, List<UUID> chapterIds, UUID organizationId, Integer asOfKey, Integer minImportance, Integer maxImportance) {
+    public record Scope(UUID seriesId, UUID bookId, List<UUID> chapterIds, UUID organizationId, Integer asOfKey, Integer minImportance, Integer maxImportance, UUID universeId) {
         public Scope(UUID seriesId, UUID bookId, List<UUID> chapterIds, UUID organizationId, Integer asOfKey) {
-            this(seriesId, bookId, chapterIds, organizationId, asOfKey, null, null);
+            this(seriesId, bookId, chapterIds, organizationId, asOfKey, null, null, null);
+        }
+        public Scope(UUID seriesId, UUID bookId, List<UUID> chapterIds, UUID organizationId, Integer asOfKey, Integer minImportance, Integer maxImportance) {
+            this(seriesId, bookId, chapterIds, organizationId, asOfKey, minImportance, maxImportance, null);
         }
         public static Scope none() { return new Scope(null, null, null, null, null); }
         public boolean isEmpty() {
             return seriesId == null && bookId == null && (chapterIds == null || chapterIds.isEmpty()) && organizationId == null
-                    && minImportance == null && maxImportance == null;
+                    && minImportance == null && maxImportance == null && universeId == null;
         }
     }
 
@@ -37,6 +42,7 @@ public class ScopeService {
     public Set<UUID> characterIds(UUID w, Scope s) {
         if (s == null || s.isEmpty()) return null;
         Set<UUID> result = null;
+        if (s.universeId() != null) result = intersect(result, universes.inUniverse(w, "CHARACTER", s.universeId()));
         if (s.chapterIds() != null && !s.chapterIds().isEmpty()) {
             result = intersect(result, new HashSet<>(jdbc.sql("select distinct character_id from character_appearances where workspace_id = :w and chapter_id in (:ids)")
                     .param("w", w).param("ids", s.chapterIds()).query(UUID.class).list()));

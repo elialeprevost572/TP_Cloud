@@ -198,13 +198,14 @@ public class RelationshipController {
                                           @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId,
                                           @RequestParam(required = false) List<UUID> chapterIds,
                                           @RequestParam(required = false) Integer minImportance, @RequestParam(required = false) Integer maxImportance,
+                                          @RequestParam(required = false) UUID universeId,
                                           @RequestParam(name = "view_mode", required = false) String viewMode,
                                           @RequestParam(name = "as_of", required = false) Integer year,
                                           @RequestParam(name = "as_of_ordinal", required = false) Integer ordinal) {
         UUID w = WorkspaceContext.require().workspaceId();
         Integer k = key(viewMode, year, ordinal);
         return relations(w, characterId, kind, organizationId, k, null, "reader".equals(viewMode),
-                scopes.characterIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, null, k, minImportance, maxImportance)));
+                scopes.characterIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, null, k, minImportance, maxImportance, universeId)));
     }
 
     @GetMapping("/{id}")
@@ -224,6 +225,7 @@ public class RelationshipController {
                                      @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId,
                                      @RequestParam(required = false) List<UUID> chapterIds,
                                      @RequestParam(required = false) Integer minImportance, @RequestParam(required = false) Integer maxImportance,
+                                     @RequestParam(required = false) UUID universeId,
                                      @RequestParam(defaultValue = "1") int depth,
                                      @RequestParam(name = "view_mode", required = false) String viewMode,
                                      @RequestParam(name = "as_of", required = false) Integer year,
@@ -231,7 +233,7 @@ public class RelationshipController {
         UUID w = WorkspaceContext.require().workspaceId();
         Integer k = key(viewMode, year, ordinal);
         boolean reader = "reader".equals(viewMode);
-        Set<UUID> allowed = scopes.characterIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, null, k, minImportance, maxImportance));
+        Set<UUID> allowed = scopes.characterIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, null, k, minImportance, maxImportance, universeId));
         List<Map<String, Object>> edges;
         if (characterId == null) {
             edges = relations(w, null, kind, organizationId, k, null, reader, allowed);

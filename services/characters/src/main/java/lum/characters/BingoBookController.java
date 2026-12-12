@@ -103,17 +103,20 @@ public class BingoBookController {
             throw ApiException.notFound("Personnage");
         return jdbc.sql("""
                 select * from (
-                  select 'RANG' as kind, r.code as title, d.year, d.label, d.sort_key from character_rank_history h
+                  select 'RANG' as kind, r.code as title, d.year, d.label, d.sort_key, cast(null as text) as detail, cast(null as text) as event from character_rank_history h
                     join ranks r on r.id = h.rank_id join narrative_dates d on d.id = h.date_id where h.character_id = :c
                   union all
-                  select 'RELEVE', coalesce(e.name, d.label, 'Relevé'), d.year, d.label, d.sort_key from stat_snapshots s
+                  select 'RELEVE', 'Relevé statistique', d.year, d.label, d.sort_key,
+                         (select string_agg(i.code || ' ' || trim(trailing '.' from trim(trailing '0' from v.value::text)), ' · ' order by i.position)
+                            from stat_values v join stat_indicators i on i.id = v.indicator_id where v.snapshot_id = s.id),
+                         e.name from stat_snapshots s
                     join narrative_dates d on d.id = s.date_id left join events e on e.id = s.event_id where s.character_id = :c
                   union all
-                  select e.category, e.name, d.year, d.label, d.sort_key from event_participants p
+                  select e.category, e.name, d.year, d.label, d.sort_key, p.role, cast(null as text) from event_participants p
                     join events e on e.id = p.event_id left join narrative_dates d on d.id = e.date_id where p.character_id = :c
                   union all
                   select 'SAUVETAGE', case when r.rescued_id = :c then 'Sauvé par ' || o.display_name else 'A sauvé ' || o.display_name end,
-                         d.year, d.label, d.sort_key from rescues r
+                         d.year, d.label, d.sort_key, r.danger, cast(null as text) from rescues r
                     join characters o on o.id = case when r.rescued_id = :c then r.rescuer_id else r.rescued_id end
                     left join narrative_dates d on d.id = r.date_id where r.rescued_id = :c or r.rescuer_id = :c
                 ) t where (cast(:kf as int) is null or sort_key >= :kf) and (cast(:kt as int) is null or sort_key <= :kt)
@@ -144,6 +147,7 @@ public class BingoBookController {
                                          @RequestParam(required = false) List<UUID> chapterIds,
                                          @RequestParam(required = false) UUID organizationId,
                                          @RequestParam(required = false) Integer minImportance, @RequestParam(required = false) Integer maxImportance,
+                                         @RequestParam(required = false) UUID universeId,
                                          @RequestParam(name = "view_mode", required = false) String viewMode,
                                          @RequestParam(name = "as_of", required = false) Integer year,
                                          @RequestParam(name = "as_of_ordinal", required = false) Integer ordinal,
@@ -154,7 +158,7 @@ public class BingoBookController {
         var asOf = asOf(viewMode, year, ordinal, keyFrom, keyTo);
         StringBuilder md = new StringBuilder("# ").append(title).append("\n\n");
         String letter = null;
-        for (UUID id : orderedIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, organizationId, asOf == null ? null : asOf.key(), minImportance, maxImportance))) {
+        for (UUID id : orderedIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, organizationId, asOf == null ? null : asOf.key(), minImportance, maxImportance, universeId))) {
             var sheet = service.sheet(w, id, asOf, true);
             String name = (String) sheet.get("displayName");
             String l = name.isEmpty() ? "#" : name.substring(0, 1).toUpperCase();
@@ -189,6 +193,7 @@ public class BingoBookController {
                                                     @RequestParam(required = false) List<UUID> chapterIds,
                                                     @RequestParam(required = false) UUID organizationId,
                                                     @RequestParam(required = false) Integer minImportance, @RequestParam(required = false) Integer maxImportance,
+                                                    @RequestParam(required = false) UUID universeId,
                                                     @RequestParam(name = "view_mode", required = false) String viewMode,
                                                     @RequestParam(name = "as_of", required = false) Integer year,
                                                     @RequestParam(name = "as_of_ordinal", required = false) Integer ordinal,
@@ -198,7 +203,7 @@ public class BingoBookController {
         Integer k = asOf == null ? null : asOf.key();
         StringBuilder md = new StringBuilder("# ").append(title).append("\n\n");
         String letter = null;
-        for (UUID id : orderedIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, organizationId, k, minImportance, maxImportance))) {
+        for (UUID id : orderedIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, organizationId, k, minImportance, maxImportance, universeId))) {
             var sheet = biographies.sheet(w, id, k, asOf != null && asOf.reader());
             String name = (String) sheet.get("displayName");
             String l = name.isEmpty() ? "#" : name.substring(0, 1).toUpperCase();

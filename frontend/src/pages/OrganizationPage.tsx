@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { del, patch } from '../api'
 import OrganizationForm from '../components/OrganizationForm'
 import CustomFieldsForm from '../components/CustomFieldsForm'
+import UniversesPanel from '../components/UniversesPanel'
 import { useApi } from '../hooks'
 import { ORG_TYPE_LABEL, STATUS_LABEL, when, type Organization, type OrganizationDetail } from '../types'
 
@@ -41,6 +42,7 @@ export default function OrganizationPage() {
       {editing && <OrganizationForm initial={o} organizations={all.data ?? []} onCancel={() => setEditing(false)}
         onSave={async (b) => { await patch(`/api/characters/organizations/${o.id}`, b); setEditing(false); void org.reload(); void all.reload() }} />}
 
+      <UniversesPanel entity="ORGANIZATION" entityId={o.id} />
       <CustomFieldsForm entity="ORGANIZATION" entityId={o.id} />
       <section className="card">
         <h2 className="mb-2 font-semibold">Membres ({o.members.length})</h2>

@@ -62,9 +62,12 @@ public class RegistryController {
         return m;
     }
 
-    private final JdbcClient jdbc;
+    private static final Map<String, String> ENTITY = Map.of("weapons", "WEAPON", "powers", "POWER", "techniques", "TECHNIQUE", "specialties", "SPECIALTY");
 
-    public RegistryController(JdbcClient jdbc) { this.jdbc = jdbc; }
+    private final JdbcClient jdbc;
+    private final UniverseService universes;
+
+    public RegistryController(JdbcClient jdbc, UniverseService universes) { this.jdbc = jdbc; this.universes = universes; }
 
     static Kind kind(String type) {
         Kind k = KINDS.get(type);
@@ -91,9 +94,12 @@ public class RegistryController {
     }
 
     @GetMapping("/{type}")
-    public List<Map<String, Object>> list(@PathVariable String type) {
+    public List<Map<String, Object>> list(@PathVariable String type, @org.springframework.web.bind.annotation.RequestParam(required = false) UUID universeId) {
         UUID w = WorkspaceContext.require().workspaceId();
-        return jdbc.sql(select(kind(type)) + " where t.workspace_id = :w order by t.name").param("w", w).query().listOfRows();
+        var rows = jdbc.sql(select(kind(type)) + " where t.workspace_id = :w order by t.name").param("w", w).query().listOfRows();
+        if (universeId == null) return rows;
+        var in = universes.inUniverse(w, ENTITY.get(type), universeId);
+        return rows.stream().filter(r -> in.contains(r.get("id"))).toList();
     }
 
     private Map<String, Object> row(Kind k, UUID w, UUID id) {

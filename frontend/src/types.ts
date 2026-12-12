@@ -1,9 +1,9 @@
 export type Workspace = { id: string; name: string; role: 'OWNER' | 'ADMIN' | 'AUTHOR' | 'EDITOR' | 'READER' }
 export type Me = { id: string; email: string; displayName: string; workspaces: Workspace[] }
 export type Universe = { id: string; name: string; description?: string; genre?: string }
-export type Series = { id: string; universeId?: string; title: string; description?: string; genre?: string; synopsis?: string; writingStatus?: string }
+export type Series = { id: string; universeIds: string[]; universeMode: 'AUTO' | 'NONE'; effectiveUniverseIds: string[]; title: string; description?: string; genre?: string; synopsis?: string; writingStatus?: string }
 export type Book = {
-  id: string; seriesId?: string; universeId?: string; title: string; subtitle?: string; volumeNumber?: number
+  id: string; seriesId?: string; universeIds: string[]; universeMode: 'AUTO' | 'NONE'; effectiveUniverseIds: string[]; title: string; subtitle?: string; volumeNumber?: number
   synopsis?: string; writingStatus?: string; readingOrder?: number; chapterCount: number; partCount: number; wordCount: number
 }
 export type Part = { id: string; bookId: string; title: string; description?: string; number?: number; position: number; parentPartId?: string }

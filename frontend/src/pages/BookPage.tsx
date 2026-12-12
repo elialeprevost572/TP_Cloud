@@ -4,8 +4,9 @@ import { ApiError, api, del, patch, post, put, get } from '../api'
 import { useApi } from '../hooks'
 import {
   WRITING_STATUSES,
-  type Book, type ChapterDetail, type ChapterSummary, type CharacterSummary, type Part, type Series,
+  type Book, type ChapterDetail, type ChapterSummary, type CharacterSummary, type Part, type Series, type Universe,
 } from '../types'
+import UniversePicker, { type UniverseChoice } from '../components/UniversePicker'
 import DateInput, { type DateValue } from '../components/DateInput'
 import { momentOfNarrative, resolveNarrative } from '../moments'
 import AnalysisBadge from '../components/AnalysisBadge'
@@ -86,7 +87,8 @@ export default function BookPage() {
           {WRITING_STATUSES.find((w) => w.value === b.writingStatus)?.label} · {b.partCount} parties · {b.chapterCount} chapitres · {b.wordCount} mots (calculés)
         </p>
         {editingBook && (
-          <EditForm initial={b} onCancel={() => setEditingBook(false)}
+          <div className="space-y-3">
+          <EditForm initial={{ title: b.title, subtitle: b.subtitle, volumeNumber: b.volumeNumber, writingStatus: b.writingStatus, seriesId: b.seriesId, synopsis: b.synopsis }} onCancel={() => setEditingBook(false)}
             onSave={async (c) => { await patch(`/api/catalog/books/${b.id}`, c); setEditingBook(false); reload() }}
             fields={[
               { key: 'title', label: 'Titre', required: true }, { key: 'subtitle', label: 'Sous-titre' },
@@ -95,6 +97,8 @@ export default function BookPage() {
               { key: 'seriesId', label: 'Série (vide = livre indépendant)', type: 'select', options: (series.data ?? []).map((s) => ({ value: s.id, label: s.title })) },
               { key: 'synopsis', label: 'Synopsis', type: 'textarea' },
             ]} />
+          <BookUniverses book={b} onSaved={reload} />
+          </div>
         )}
         {notice && <p className="rounded-md border border-red-300 bg-red-50 p-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">{notice}</p>}
       </header>
@@ -225,6 +229,25 @@ function ChapterRow({ c, parts, editing, onEdit, onCancel, onMove, onText, onSav
         </div>
       )}
     </li>
+  )
+}
+
+/** Univers du livre : choisis (un ou plusieurs), ou déduits de la série, ou « aucun ». */
+function BookUniverses({ book, onSaved }: { book: Book; onSaved: () => void }) {
+  const universes = useApi<Universe[]>('/api/catalog/universes')
+  const [choice, setChoice] = useState<UniverseChoice>({ ids: book.universeIds, mode: book.universeMode })
+  const [error, setError] = useState<string | null>(null)
+  return (
+    <div className="card space-y-2">
+      <UniversePicker universes={universes.data ?? []} value={choice} onChange={setChoice} effective={book.effectiveUniverseIds} autoHint="ceux de sa série" />
+      <div className="flex items-center gap-3">
+        <button className="btn-ghost" onClick={async () => {
+          setError(null)
+          try { await patch(`/api/catalog/books/${book.id}`, { universeIds: choice.ids, universeMode: choice.mode }); onSaved() } catch (e) { setError((e as Error).message) }
+        }}>Enregistrer les univers</button>
+        {error && <span className="text-sm text-red-600">{error}</span>}
+      </div>
+    </div>
   )
 }
 

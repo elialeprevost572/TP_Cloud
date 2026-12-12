@@ -4,6 +4,7 @@ import { del, patch, post } from '../api'
 import { useApi } from '../hooks'
 import { when, type CharacterSummary, type NarrativeDate } from '../types'
 import CustomFieldsForm from '../components/CustomFieldsForm'
+import UniversesPanel from '../components/UniversesPanel'
 import SuggestInput from '../components/SuggestInput'
 import DateInput, { emptyDate, valueToDate, type DateValue } from '../components/DateInput'
 
@@ -62,11 +63,11 @@ function Places() {
             <div><b>{p.name}</b> {p.type && <span className="tag">{p.type}</span>}{p.parentName && <span className="text-stone-500"> · dans {p.parentName}</span>}
               <span className="text-stone-500"> · {p.characterCount} personnage(s)</span>{p.description && <span className="block text-stone-500">{p.description}</span>}</div>
             <span className="flex gap-3 text-xs">
-              <button className="text-indigo-600 underline" onClick={() => setFieldsFor(fieldsFor === p.id ? null : p.id)}>Champs</button>
+              <button className="text-indigo-600 underline" onClick={() => setFieldsFor(fieldsFor === p.id ? null : p.id)}>Univers et champs</button>
               <button className="text-indigo-600 underline" onClick={() => { const n = window.prompt('Nouveau nom', p.name); if (n && n.trim()) void run(() => patch(`/api/characters/places/${p.id}`, { name: n })) }}>Renommer</button>
               <button className="text-red-600 underline" onClick={() => { if (window.confirm(`Supprimer « ${p.name} » ?`)) void run(() => del(`/api/characters/places/${p.id}`)) }}>Supprimer</button>
             </span>
-            {fieldsFor === p.id && <div className="basis-full"><CustomFieldsForm entity="PLACE" entityId={p.id} /></div>}
+            {fieldsFor === p.id && <div className="basis-full space-y-2"><UniversesPanel entity="PLACE" entityId={p.id} /><CustomFieldsForm entity="PLACE" entityId={p.id} /></div>}
           </li>
         ))}
         {(list.data ?? []).length === 0 && <li className="py-2 text-stone-500">Aucun lieu.</li>}
@@ -119,12 +120,12 @@ function Plots() {
               <span className="flex items-center gap-3 text-xs">
                 <select className="input w-32" value={p.status} onChange={(e) => void run(() => patch(`/api/characters/plotlines/${p.id}`, { status: e.target.value }))}>
                   {Object.entries(PLOT_STATUS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-                <button className="text-indigo-600 underline" onClick={() => setFieldsFor(fieldsFor === p.id ? null : p.id)}>Champs</button>
+                <button className="text-indigo-600 underline" onClick={() => setFieldsFor(fieldsFor === p.id ? null : p.id)}>Univers et champs</button>
                 <button className="text-red-600 underline" onClick={() => { if (window.confirm(`Supprimer « ${p.title} » ?`)) void run(() => del(`/api/characters/plotlines/${p.id}`)) }}>Supprimer</button>
               </span>
             </div>
             {p.description && <p className="text-stone-500">{p.description}</p>}
-            {fieldsFor === p.id && <CustomFieldsForm entity="PLOTLINE" entityId={p.id} />}
+            {fieldsFor === p.id && <div className="space-y-2"><UniversesPanel entity="PLOTLINE" entityId={p.id} /><CustomFieldsForm entity="PLOTLINE" entityId={p.id} /></div>}
             <div className="flex flex-wrap gap-1">{p.members.map((m) => <Link key={m.characterId} className="tag text-indigo-600 underline" to={`/characters/${m.characterId}?tab=bio`}>{m.name}{m.role ? ` (${m.role})` : ''}</Link>)}</div>
           </li>
         ))}

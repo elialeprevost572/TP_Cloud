@@ -1,14 +1,15 @@
 import { useState } from 'react'
 import { useApi } from './hooks'
-import type { Book, ChapterSummary, Organization, Part, Series } from './types'
+import type { Book, ChapterSummary, Organization, Part, Series, Universe } from './types'
 
 /** Périmètre de consultation : tous les filtres sont facultatifs et se cumulent (série → tome → partie → chapitre, organisation, date). */
-export type Scope = { seriesId: string; bookId: string; partId: string; chapterId: string; organizationId: string; year: string; moment: string; reader: boolean; minImportance: string; maxImportance: string }
-export const emptyScope: Scope = { seriesId: '', bookId: '', partId: '', chapterId: '', organizationId: '', year: '', moment: '9999', reader: false, minImportance: '', maxImportance: '' }
+export type Scope = { universeId: string; seriesId: string; bookId: string; partId: string; chapterId: string; organizationId: string; year: string; moment: string; reader: boolean; minImportance: string; maxImportance: string }
+export const emptyScope: Scope = { universeId: '', seriesId: '', bookId: '', partId: '', chapterId: '', organizationId: '', year: '', moment: '9999', reader: false, minImportance: '', maxImportance: '' }
 
 /** Charge les listes nécessaires aux filtres et construit les paramètres d'URL des API. */
 export function useScope(initial: Partial<Scope> = {}) {
   const [scope, setScope] = useState<Scope>({ ...emptyScope, ...initial })
+  const universes = useApi<Universe[]>('/api/catalog/universes')
   const series = useApi<Series[]>('/api/catalog/series')
   const books = useApi<Book[]>('/api/catalog/books')
   const parts = useApi<Part[]>(scope.bookId ? `/api/catalog/books/${scope.bookId}/parts` : null, [scope.bookId])
@@ -18,18 +19,25 @@ export function useScope(initial: Partial<Scope> = {}) {
   const change = (patch: Partial<Scope>) => setScope((s) => {
     const n = { ...s, ...patch }
     // Cascade : changer un niveau réinitialise les niveaux inférieurs devenus incohérents
+    if ('universeId' in patch && n.universeId) {
+      const sOk = !n.seriesId || (series.data ?? []).find((x) => x.id === n.seriesId)?.effectiveUniverseIds.includes(n.universeId)
+      const bOk = !n.bookId || (books.data ?? []).find((x) => x.id === n.bookId)?.effectiveUniverseIds.includes(n.universeId)
+      if (!sOk) { n.seriesId = ''; n.bookId = ''; n.partId = ''; n.chapterId = '' } else if (!bOk) { n.bookId = ''; n.partId = ''; n.chapterId = '' }
+    }
     if ('seriesId' in patch && n.bookId && (books.data ?? []).find((b) => b.id === n.bookId)?.seriesId !== n.seriesId && n.seriesId) { n.bookId = ''; n.partId = ''; n.chapterId = '' }
     if ('bookId' in patch) { n.partId = ''; n.chapterId = '' }
     if ('partId' in patch) n.chapterId = ''
     return n
   })
 
-  const bookList = (books.data ?? []).filter((b) => !scope.seriesId || b.seriesId === scope.seriesId)
+  const seriesList = (series.data ?? []).filter((x) => !scope.universeId || x.effectiveUniverseIds.includes(scope.universeId))
+  const bookList = (books.data ?? []).filter((b) => (!scope.seriesId || b.seriesId === scope.seriesId) && (!scope.universeId || b.effectiveUniverseIds.includes(scope.universeId)))
   const chapterList = (chapters.data ?? []).filter((c) => !scope.partId || descendants(parts.data ?? [], scope.partId).has(c.partId ?? ''))
 
   /** Paramètres d'API : une partie ou un chapitre deviennent une liste de chapitres. */
   const params = (): URLSearchParams => {
     const p = new URLSearchParams()
+    if (scope.universeId) p.set('universeId', scope.universeId)
     if (scope.seriesId) p.set('seriesId', scope.seriesId)
     if (scope.bookId) p.set('bookId', scope.bookId)
     const ids = scope.chapterId ? [scope.chapterId] : scope.partId ? chapterList.map((c) => c.id) : []
@@ -45,7 +53,7 @@ export function useScope(initial: Partial<Scope> = {}) {
     }
     return p
   }
-  return { scope, change, reset: () => setScope(emptyScope), series: series.data ?? [], books: bookList, parts: parts.data ?? [], chapters: chapterList, organizations: organizations.data ?? [], params }
+  return { scope, change, reset: () => setScope(emptyScope), universes: universes.data ?? [], series: seriesList, books: bookList, parts: parts.data ?? [], chapters: chapterList, organizations: organizations.data ?? [], params }
 }
 
 /** Une partie et toutes ses sous-parties. */

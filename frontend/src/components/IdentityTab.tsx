@@ -7,6 +7,7 @@ import {
   type Book, type CharacterDetail, type LifeEvent, type Membership,
 } from '../types'
 import CustomFieldsForm from './CustomFieldsForm'
+import UniversesPanel from './UniversesPanel'
 import DateInput, { emptyDate, valueToDate, type DateValue } from './DateInput'
 import EditForm from './EditForm'
 import NamesEditor, { type NameRow } from './NamesEditor'
@@ -69,6 +70,7 @@ export default function IdentityTab({ d, narrativeStatus, onChange }: { d: Chara
         )}
       </section>
 
+      <div className="md:col-span-2"><UniversesPanel entity="CHARACTER" entityId={d.id} /></div>
       <div className="md:col-span-2"><CustomFieldsForm entity="CHARACTER" entityId={d.id} /></div>
       <LifeSection d={d} status={narrativeStatus} events={lifeEvents.data ?? []} run={run} />
       <ParentSection d={d} parents={parents.data ?? []} run={run} />

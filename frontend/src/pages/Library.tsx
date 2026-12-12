@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { del, patch, post } from '../api'
 import EditForm from '../components/EditForm'
+import UniversePicker, { noUniverseChoice, type UniverseChoice } from '../components/UniversePicker'
 import { useApi } from '../hooks'
 import { WRITING_STATUSES, type Book, type Series, type Universe } from '../types'
 
@@ -40,21 +41,27 @@ export default function Library() {
               fields={[{ key: 'name', label: 'Nom', required: true }, { key: 'genre', label: 'Genre' }, { key: 'description', label: 'Description', type: 'textarea' }]} />
           )}
           {u.description && <p className="text-sm text-stone-500">{u.description}</p>}
-          {(series.data ?? []).filter((s) => s.universeId === u.id).map((s) => (
+          {(series.data ?? []).filter((s) => s.effectiveUniverseIds.includes(u.id)).map((s) => (
             <SeriesShelf key={s.id} series={s} books={books.data ?? []} universes={universes.data ?? []} editing={editing === `s:${s.id}`}
               onEdit={() => setEditing(`s:${s.id}`)} onCancel={() => setEditing(null)} onSaved={done} onRemove={remove} />
           ))}
+          {standalone.filter((b) => b.effectiveUniverseIds.includes(u.id)).length > 0 && (
+            <div className="card">
+              <h3 className="mb-2 font-semibold">Livres indépendants</h3>
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-5">{standalone.filter((b) => b.effectiveUniverseIds.includes(u.id)).map((b) => <BookCard key={b.id} book={b} />)}</div>
+            </div>
+          )}
         </section>
       ))}
-      {(series.data ?? []).filter((s) => !s.universeId).map((s) => (
+      {(series.data ?? []).filter((s) => s.effectiveUniverseIds.length === 0).map((s) => (
         <SeriesShelf key={s.id} series={s} books={books.data ?? []} universes={universes.data ?? []} editing={editing === `s:${s.id}`}
           onEdit={() => setEditing(`s:${s.id}`)} onCancel={() => setEditing(null)} onSaved={done} onRemove={remove} />
       ))}
 
-      {standalone.length > 0 && (
+      {standalone.filter((b) => b.effectiveUniverseIds.length === 0).length > 0 && (
         <section>
-          <h2 className="mb-3 text-lg font-semibold">Livres indépendants</h2>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{standalone.map((b) => <BookCard key={b.id} book={b} />)}</div>
+          <h2 className="mb-3 text-lg font-semibold">Livres indépendants sans univers</h2>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{standalone.filter((b) => b.effectiveUniverseIds.length === 0).map((b) => <BookCard key={b.id} book={b} />)}</div>
         </section>
       )}
 
@@ -83,13 +90,13 @@ function SeriesShelf({ series, books, universes, editing, onEdit, onCancel, onSa
       </div>
       {editing && (
         <div className="mb-3">
-          <EditForm initial={series} onCancel={onCancel} onSave={async (c) => { await patch(`/api/catalog/series/${series.id}`, c); onSaved() }}
+          <EditForm initial={{ title: series.title, genre: series.genre, writingStatus: series.writingStatus, synopsis: series.synopsis, description: series.description }} onCancel={onCancel} onSave={async (c) => { await patch(`/api/catalog/series/${series.id}`, c); onSaved() }}
             fields={[
               { key: 'title', label: 'Titre', required: true }, { key: 'genre', label: 'Genre' },
               { key: 'writingStatus', label: 'Statut de rédaction', type: 'select', required: true, options: WRITING_STATUSES },
-              { key: 'universeId', label: 'Univers', type: 'select', options: universes.map((u) => ({ value: u.id, label: u.name })) },
               { key: 'synopsis', label: 'Synopsis', type: 'textarea' }, { key: 'description', label: 'Description', type: 'textarea' },
             ]} />
+          <SeriesUniverses series={series} universes={universes} onSaved={onSaved} />
         </div>
       )}
       {series.synopsis && <p className="mb-3 text-sm text-stone-500">{series.synopsis}</p>}
@@ -99,6 +106,24 @@ function SeriesShelf({ series, books, universes, editing, onEdit, onCancel, onSa
   )
 }
 
+/** Univers de la série : un ou plusieurs, déduits de ses tomes, ou aucun. */
+function SeriesUniverses({ series, universes, onSaved }: { series: Series; universes: Universe[]; onSaved: () => void }) {
+  const [choice, setChoice] = useState<UniverseChoice>({ ids: series.universeIds, mode: series.universeMode })
+  const [error, setError] = useState<string | null>(null)
+  return (
+    <div className="card mt-3 space-y-2">
+      <UniversePicker universes={universes} value={choice} onChange={setChoice} effective={series.effectiveUniverseIds} autoHint="ceux de ses tomes" />
+      <p className="text-xs text-stone-500">Un tome sans choix reprend les univers choisis ici. Chaque tome peut aussi avoir les siens (depuis sa page).</p>
+      <div className="flex items-center gap-3">
+        <button className="btn-ghost" onClick={async () => {
+          setError(null)
+          try { await patch(`/api/catalog/series/${series.id}`, { universeIds: choice.ids, universeMode: choice.mode }); onSaved() } catch (e) { setError((e as Error).message) }
+        }}>Enregistrer les univers</button>
+        {error && <span className="text-sm text-red-600">{error}</span>}
+      </div>
+    </div>
+  )
+}
 async function exportSeries(s: Series) {
   const { api } = await import('../api')
   const md = await api<string>(`/api/characters/bingo-book/export?seriesId=${s.id}&title=${encodeURIComponent('Bingo Book — ' + s.title)}`)
@@ -125,16 +150,18 @@ function CreateForms({ universes, series, onCreated }: { universes: Universe[]; 
   const [title, setTitle] = useState('')
   const [parent, setParent] = useState('')
   const [volume, setVolume] = useState('')
+  const [choice, setChoice] = useState<UniverseChoice>(noUniverseChoice)
   const [error, setError] = useState<string | null>(null)
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
     try {
       if (kind === 'universe') await post('/api/catalog/universes', { name: title })
-      if (kind === 'series') await post('/api/catalog/series', { title, universeId: parent || null })
-      if (kind === 'book') await post('/api/catalog/books', { title, seriesId: parent || null, volumeNumber: volume ? Number(volume) : null })
+      if (kind === 'series') await post('/api/catalog/series', { title, universeIds: choice.ids, universeMode: choice.mode })
+      if (kind === 'book') await post('/api/catalog/books', { title, seriesId: parent || null, volumeNumber: volume ? Number(volume) : null, universeIds: choice.ids, universeMode: choice.mode })
       setTitle('')
       setVolume('')
+      setChoice(noUniverseChoice)
       onCreated()
     } catch (err) {
       setError((err as Error).message)
@@ -149,15 +176,13 @@ function CreateForms({ universes, series, onCreated }: { universes: Universe[]; 
         </select>
       </div>
       <div className="min-w-60 flex-1"><label className="label">{kind === 'universe' ? 'Nom' : 'Titre'}</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} required /></div>
-      {kind === 'series' && (
-        <div><label className="label">Univers (facultatif)</label>
-          <select className="input" value={parent} onChange={(e) => setParent(e.target.value)}><option value="">—</option>{universes.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></div>
-      )}
+      {kind === 'series' && <div className="w-full"><UniversePicker universes={universes} value={choice} onChange={setChoice} autoHint="ceux de ses tomes" /></div>}
       {kind === 'book' && (
         <>
           <div><label className="label">Série (facultative)</label>
             <select className="input" value={parent} onChange={(e) => setParent(e.target.value)}><option value="">Livre indépendant</option>{series.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}</select></div>
           <div className="w-24"><label className="label">Tome</label><input className="input" type="number" value={volume} onChange={(e) => setVolume(e.target.value)} /></div>
+          <div className="w-full"><UniversePicker universes={universes} value={choice} onChange={setChoice} autoHint={parent ? 'ceux de sa série' : 'aucun'} /></div>
         </>
       )}
       <button className="btn">Créer</button>

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { del, patch, post, put } from '../api'
 import CustomFieldsForm from '../components/CustomFieldsForm'
+import UniversesPanel from '../components/UniversesPanel'
 import EditForm, { type Field } from '../components/EditForm'
 import { useApi } from '../hooks'
 import { TECHNIQUE_CATEGORY_LABEL, type RegistryItem, type RegistryType } from '../types'
@@ -42,7 +43,9 @@ type Detail = RegistryItem & {
 /** Registres : armes, pouvoirs, techniques et spécialités existent une seule fois et se rattachent à plusieurs personnages. */
 export default function Registry() {
   const [type, setType] = useState<RegistryType>('weapons')
-  const list = useApi<RegistryItem[]>(`/api/characters/registry/${type}`, [type])
+  const [universeId, setUniverseId] = useState('')
+  const universes = useApi<{ id: string; name: string }[]>('/api/catalog/universes')
+  const list = useApi<RegistryItem[]>(`/api/characters/registry/${type}${universeId ? `?universeId=${universeId}` : ''}`, [type, universeId])
   const [editing, setEditing] = useState<string | 'new' | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -74,6 +77,8 @@ export default function Registry() {
         ))}
       </div>
       <p className="text-sm text-stone-500">Un élément du registre existe une seule fois. Rattachez-le ensuite à des personnages depuis l’onglet « Équipement et pouvoirs » de leur fiche, avec les dates qui conviennent.</p>
+      <div className="max-w-xs"><label className="label">Univers</label>
+        <select className="input" value={universeId} onChange={(e) => setUniverseId(e.target.value)}><option value="">Tous</option>{(universes.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></div>
       {(error || list.error) && <p className="text-sm text-red-600">{error ?? list.error}</p>}
       {editing === 'new' && (
         <EditForm key={`new-${type}`} fields={FIELDS[type]} initial={type === 'techniques' ? { isUltimate: 'false' } : {}} submitLabel="Créer" onCancel={() => setEditing(null)}
@@ -133,6 +138,7 @@ function DetailPanel({ type, id, onChanged }: { type: RegistryType; id: string; 
             {(powers.data ?? []).length === 0 && <p className="text-stone-500">Aucun pouvoir au registre.</p>}</fieldset>
         </div>
       )}
+      <UniversesPanel entity={ENTITY[type]} entityId={id} />
       <CustomFieldsForm entity={ENTITY[type]} entityId={id} onSaved={onChanged} />
       {error && <p className="text-red-600">{error}</p>}
     </div>

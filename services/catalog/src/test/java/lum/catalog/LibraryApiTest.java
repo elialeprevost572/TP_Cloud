@@ -16,7 +16,7 @@ class LibraryApiTest extends ApiTestSupport {
     private UUID universe(Account a, String name) { return post(a, "/universes", Map.of("name", name)).id(); }
     private UUID series(Account a, String title, UUID universe) {
         var body = new java.util.HashMap<String, Object>(Map.of("title", title));
-        if (universe != null) body.put("universeId", universe.toString());
+        if (universe != null) body.put("universeIds", java.util.List.of(universe.toString()));
         return post(a, "/series", body).id();
     }
     private UUID book(Account a, String title, UUID series, Integer volume) {
@@ -44,7 +44,7 @@ class LibraryApiTest extends ApiTestSupport {
         chapter(a, b, "Chapitre 1", "Un deux trois.\n\nQuatre cinq.", part);
 
         var book = get(a, "/books/" + b);
-        assertEquals(u.toString(), book.get("universeId"), "le livre hérite de l'univers de sa série");
+        assertEquals(java.util.List.of(u.toString()), book.get("effectiveUniverseIds"), "le livre reprend l'univers choisi pour sa série");
         assertEquals(1, book.get("partCount"));
         assertEquals(1, book.get("chapterCount"));
         assertEquals(5, book.get("wordCount"));
@@ -113,11 +113,11 @@ class LibraryApiTest extends ApiTestSupport {
         UUID s1 = series(a, "S1", u1);
         UUID s2 = series(a, "S2", u2);
         UUID b = book(a, "Livre", s1, 1);
-        assertEquals(u1.toString(), get(a, "/books/" + b).get("universeId"));
+        assertEquals(List.of(u1.toString()), get(a, "/books/" + b).get("effectiveUniverseIds"));
 
         var r = patch(a, "/books/" + b, Map.of("seriesId", s2.toString()));
         assertEquals(s2.toString(), r.get("seriesId"));
-        assertEquals(u2.toString(), r.get("universeId"), "suit l'univers de la nouvelle série");
+        assertEquals(List.of(u2.toString()), r.get("effectiveUniverseIds"), "suit l'univers de la nouvelle série");
 
         var out = new java.util.HashMap<String, Object>();
         out.put("seriesId", null);
@@ -127,8 +127,8 @@ class LibraryApiTest extends ApiTestSupport {
 
         // une série qui change d'univers entraîne ses livres
         UUID b2 = book(a, "Tome", s1, 2);
-        patch(a, "/series/" + s1, Map.of("universeId", u2.toString()));
-        assertEquals(u2.toString(), get(a, "/books/" + b2).get("universeId"));
+        patch(a, "/series/" + s1, Map.of("universeIds", List.of(u2.toString())));
+        assertEquals(List.of(u2.toString()), get(a, "/books/" + b2).get("effectiveUniverseIds"));
     }
 
     @Test
@@ -222,5 +222,37 @@ class LibraryApiTest extends ApiTestSupport {
         assertEquals(c1.toString(), v2.get("chapterId"));
         assertEquals(2, get(a, "/chapters/" + c1 + "/versions").list().size());
         assertNotEquals(null, get(a, "/chapters/" + c1).get("currentVersionId"));
+    }
+
+    @org.junit.jupiter.api.Test
+    @SuppressWarnings("unchecked")
+    void plusieursUniversParLivreEtParSerie() {
+        var a = newAccount();
+        UUID ua = universe(a, "A"), ub = universe(a, "B"), uc = universe(a, "C");
+        UUID s = series(a, "Saga", null);
+        UUID t1 = post(a, "/books", Map.of("title", "Tome 1", "seriesId", s.toString(), "universeIds", java.util.List.of(ua.toString()))).id();
+        UUID t2 = post(a, "/books", Map.of("title", "Tome 2", "seriesId", s.toString(), "universeIds", java.util.List.of(ub.toString()))).id();
+        UUID t3 = post(a, "/books", Map.of("title", "Tome 3", "seriesId", s.toString())).id();
+        // Série sans choix : elle appartient aux univers de ses livres (A et B)
+        var effective = (java.util.List<String>) get(a, "/series/" + s).get("effectiveUniverseIds");
+        assertEquals(java.util.Set.of(ua.toString(), ub.toString()), new java.util.HashSet<>(effective));
+        assertEquals(java.util.List.of(), get(a, "/books/" + t3).get("effectiveUniverseIds"), "ni série choisie ni univers : aucun");
+        // Univers choisis pour la série : les livres sans choix les reprennent
+        assertEquals(200, patch(a, "/series/" + s, Map.of("universeIds", java.util.List.of(uc.toString()))).status());
+        assertEquals(java.util.List.of(uc.toString()), get(a, "/books/" + t3).get("effectiveUniverseIds"));
+        assertEquals(java.util.List.of(ua.toString()), get(a, "/books/" + t1).get("effectiveUniverseIds"), "le choix du livre l'emporte");
+        // « N'appartient à rien » est respecté
+        assertEquals(200, patch(a, "/books/" + t3, Map.of("universeIds", java.util.List.of(), "universeMode", "NONE")).status());
+        assertEquals(java.util.List.of(), get(a, "/books/" + t3).get("effectiveUniverseIds"));
+        assertEquals(200, patch(a, "/books/" + t3, Map.of("universeMode", "AUTO")).status());
+        assertEquals(java.util.List.of(uc.toString()), get(a, "/books/" + t3).get("effectiveUniverseIds"));
+        // Filtre par univers
+        assertEquals(1, get(a, "/books?universeId=" + ub).list().size());
+        assertEquals(1, get(a, "/books?universeId=" + uc).list().size(), "seul le tome 3 reprend C : les tomes 1 et 2 ont leur propre univers");
+        assertEquals(400, patch(a, "/books/" + t1, Map.of("universeMode", "PEUT-ETRE")).status());
+        assertEquals(409, delete(a, "/universes/" + ua).status(), "univers encore utilisé");
+        var structure = get(a, "/structure").map();
+        assertEquals(3, ((java.util.List<?>) structure.get("books")).size());
+        assertEquals(t2.toString().length(), 36);
     }
 }

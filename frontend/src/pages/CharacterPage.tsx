@@ -4,6 +4,7 @@ import { api } from '../api'
 import { useApi } from '../hooks'
 import { NARRATIVE_STATUS_LABEL, type BingoBook, type Book, type CharacterDetail } from '../types'
 import MomentSelect from '../components/MomentSelect'
+import TimelineView from '../components/TimelineView'
 import ScopeFilter from '../components/ScopeFilter'
 import { useScope } from '../scope'
 import BingoBookView from '../components/BingoBookView'
@@ -20,7 +21,6 @@ import RanksEditor from '../components/RanksEditor'
 import SnapshotsEditor from '../components/SnapshotsEditor'
 
 type Appearance = { id: string; chapterId: string; bookId?: string; importance: number; mentionCount: number; validationStatus: string; types: string[] }
-type TimelineRow = { kind: string; title: string; year?: number; label?: string }
 
 const TABS = [['bingo', 'Bingo Book'], ['bio', 'Biographie'], ['relations', 'Relations'], ['psych', 'Psychologie'], ['organizations', 'Organisations'], ['holdings', 'Équipement et pouvoirs'], ['injuries', 'Blessures et sauvetages'], ['ranks', 'Rangs'], ['stats', 'Statistiques'], ['appearances', 'Apparitions'], ['timeline', 'Chronologie'], ['identity', 'Identité']] as const
 const TYPES: Record<string, string> = { P: 'Présence', D: 'Dialogue', POV: 'Point de vue', C: 'Combat', M: 'Mention', F: 'Flashback', R: 'Rêve', L: 'Lettre', I: 'Illustration' }
@@ -127,7 +127,7 @@ export default function CharacterPage() {
         </div>
       )}
       {tab === 'appearances' && <Appearances id={characterId!} />}
-      {tab === 'timeline' && <Timeline id={characterId!} period={period} />}
+      {tab === 'timeline' && <TimelineView characterId={characterId!} period={period} />}
       {tab === 'identity' && detail.data && <IdentityTab d={detail.data} narrativeStatus={b.narrativeStatus} onChange={() => { void detail.reload(); void sheet.reload() }} />}
     </div>
   )
@@ -165,16 +165,5 @@ function Appearances({ id }: { id: string }) {
           </tr>))}</tbody>
       </table>
     </div>
-  )
-}
-
-function Timeline({ id, period }: { id: string; period: string }) {
-  const rows = useApi<TimelineRow[]>(`/api/characters/${id}/timeline${period ? `?${period.slice(1)}` : ''}`, [period])
-  return (
-    <ol className="card relative space-y-2 border-l-2 border-indigo-200 pl-4 dark:border-indigo-900">
-      {(rows.data ?? []).map((r, i) => (
-        <li key={i}><span className="text-xs text-stone-500">{r.year ?? '?'}{r.label ? ` — ${r.label}` : ''}</span> <span className="tag">{r.kind.toLowerCase()}</span> {r.title}</li>
-      ))}
-    </ol>
   )
 }

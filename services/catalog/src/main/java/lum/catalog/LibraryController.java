@@ -34,12 +34,17 @@ public class LibraryController {
 
     record UniverseReq(@NotBlank @Size(max = 200) String name, String description, String genre) {}
     record Universe(UUID id, String name, String description, String genre, String status) {}
-    record SeriesReq(UUID universeId, @NotBlank @Size(max = 200) String title, String description, String genre, String synopsis) {}
-    record Series(UUID id, UUID universeId, String title, String description, String genre, String synopsis, String writingStatus) {}
-    record BookReq(UUID universeId, UUID seriesId, @NotBlank @Size(max = 200) String title, String subtitle,
+    /** universeIds : univers choisis ; universeMode NONE = « n'appartient à aucun univers » ; sans choix (AUTO) l'appartenance se déduit. */
+    record SeriesReq(List<UUID> universeIds, String universeMode, @NotBlank @Size(max = 200) String title, String description, String genre, String synopsis) {}
+    record SeriesRow(UUID id, String universeMode, String title, String description, String genre, String synopsis, String writingStatus) {}
+    record Series(UUID id, List<UUID> universeIds, String universeMode, List<UUID> effectiveUniverseIds, String title, String description, String genre,
+                  String synopsis, String writingStatus) {}
+    record BookReq(List<UUID> universeIds, String universeMode, UUID seriesId, @NotBlank @Size(max = 200) String title, String subtitle,
                    Integer volumeNumber, String synopsis) {}
-    record Book(UUID id, UUID universeId, UUID seriesId, String title, String subtitle, Integer volumeNumber,
-                String synopsis, String writingStatus, int readingOrder, long chapterCount, long partCount, long wordCount) {}
+    record BookRow(UUID id, String universeMode, UUID seriesId, String title, String subtitle, Integer volumeNumber,
+                   String synopsis, String writingStatus, int readingOrder, long chapterCount, long partCount, long wordCount) {}
+    record Book(UUID id, List<UUID> universeIds, String universeMode, List<UUID> effectiveUniverseIds, UUID seriesId, String title, String subtitle,
+                Integer volumeNumber, String synopsis, String writingStatus, int readingOrder, long chapterCount, long partCount, long wordCount) {}
     record PartReq(UUID parentPartId, Integer number, @NotBlank String title, String description) {}
     record Part(UUID id, UUID bookId, UUID parentPartId, Integer number, String title, String description, int position) {}
     record ChapterSummary(UUID id, UUID bookId, UUID partId, String displayNumber, String title, int position,
@@ -48,7 +53,8 @@ public class LibraryController {
 
     private final JdbcClient jdbc;
 
-    public LibraryController(JdbcClient jdbc) { this.jdbc = jdbc; }
+    private final UniverseResolver resolver;
+    public LibraryController(JdbcClient jdbc, UniverseResolver resolver) { this.jdbc = jdbc; this.resolver = resolver; }
 
     record OrderReq(List<UUID> ids) {}
 
@@ -57,11 +63,11 @@ public class LibraryController {
             "name", Col.requiredText("name"), "description", Col.text("description"), "genre", Col.text("genre"));
     private static final Map<String, Col> SERIES_COLS = Map.of(
             "title", Col.requiredText("title"), "description", Col.text("description"), "genre", Col.text("genre"),
-            "synopsis", Col.text("synopsis"), "writingStatus", Col.requiredText("writing_status"), "universeId", Col.uuid("universe_id"));
+            "synopsis", Col.text("synopsis"), "writingStatus", Col.requiredText("writing_status"));
     private static final Map<String, Col> BOOK_COLS = Map.of(
             "title", Col.requiredText("title"), "subtitle", Col.text("subtitle"), "synopsis", Col.text("synopsis"),
             "volumeNumber", Col.integer("volume_number"), "readingOrder", Col.requiredInteger("reading_order"),
-            "writingStatus", Col.requiredText("writing_status"), "seriesId", Col.uuid("series_id"), "universeId", Col.uuid("universe_id"));
+            "writingStatus", Col.requiredText("writing_status"), "seriesId", Col.uuid("series_id"));
     private static final Map<String, Col> PART_COLS = Map.of(
             "title", Col.requiredText("title"), "description", Col.text("description"), "number", Col.integer("number"),
             "position", Col.requiredInteger("position"), "parentPartId", Col.uuid("parent_part_id"));
@@ -124,54 +130,100 @@ public class LibraryController {
     public void deleteUniverse(@PathVariable UUID id) {
         UUID w = WorkspaceContext.requireWrite().workspaceId();
         universe(id);
-        long series = count("select count(*) from series where universe_id = :i and deleted_at is null", "i", id);
-        long books = count("select count(*) from books where universe_id = :i and deleted_at is null", "i", id);
+        long series = count("select count(*) from series_universes su join series s on s.id = su.series_id where su.universe_id = :i and s.deleted_at is null", "i", id);
+        long books = count("select count(*) from book_universes bu join books b on b.id = bu.book_id where bu.universe_id = :i and b.deleted_at is null", "i", id);
         if (series + books > 0)
             throw conflict("Cet univers contient " + series + " série(s) et " + books + " livre(s) : supprimez-les ou déplacez-les d'abord.");
         softDelete("universes", id, w, "Univers");
     }
 
+    // ---- Univers d'une série ou d'un livre
+
+    private List<UUID> universeIds(Object raw) {
+        if (raw == null) return List.of();
+        if (!(raw instanceof List<?> list)) throw ApiException.badRequest("universeIds doit être une liste d'identifiants");
+        List<UUID> out = new java.util.ArrayList<>();
+        for (Object o : list) {
+            try { out.add(UUID.fromString(o.toString())); } catch (IllegalArgumentException e) { throw ApiException.badRequest("Identifiant d'univers invalide : " + o); }
+        }
+        return out.stream().distinct().toList();
+    }
+
+    private String universeMode(Object raw) {
+        if (raw == null) return "AUTO";
+        String m = raw.toString();
+        if (!m.equals("AUTO") && !m.equals("NONE")) throw ApiException.badRequest("universeMode : AUTO ou NONE");
+        return m;
+    }
+
+    /** Enregistre les univers choisis. Une liste vide avec NONE = aucun univers ; vide avec AUTO = déduction. */
+    private void saveUniverses(String linkTable, String idColumn, String table, UUID id, UUID w, List<UUID> ids, String mode) {
+        for (UUID u : ids) universe(u);
+        jdbc.sql("delete from " + linkTable + " where " + idColumn + " = :i").param("i", id).update();
+        for (UUID u : ids) jdbc.sql("insert into " + linkTable + "(" + idColumn + ", universe_id) values (:i,:u)").param("i", id).param("u", u).update();
+        jdbc.sql("update " + table + " set universe_mode = :m where id = :i and workspace_id = :w").param("m", ids.isEmpty() ? mode : "AUTO").param("i", id).param("w", w).update();
+    }
+
+    private List<Series> decorateSeries(UUID w, List<SeriesRow> rows) {
+        var links = resolver.load(w);
+        return rows.stream().map((r) -> new Series(r.id(), links.explicitSeries(r.id()), r.universeMode(), links.effectiveSeries(r.id()), r.title(), r.description(),
+                r.genre(), r.synopsis(), r.writingStatus())).toList();
+    }
+
+    private List<Book> decorateBooks(UUID w, List<BookRow> rows) {
+        var links = resolver.load(w);
+        return rows.stream().map((r) -> new Book(r.id(), links.explicitBook(r.id()), r.universeMode(), links.effectiveBook(r.id()), r.seriesId(), r.title(), r.subtitle(),
+                r.volumeNumber(), r.synopsis(), r.writingStatus(), r.readingOrder(), r.chapterCount(), r.partCount(), r.wordCount())).toList();
+    }
+
     // ---- Séries
+
+    private static final String SERIES_SELECT = "select id, universe_mode, title, description, genre, synopsis, writing_status from series";
+
     @GetMapping("/series")
     public List<Series> seriesList(@RequestParam(required = false) UUID universeId) {
         UUID w = WorkspaceContext.require().workspaceId();
-        return jdbc.sql("""
-                select id, universe_id, title, description, genre, synopsis, writing_status from series
-                where workspace_id = :w and deleted_at is null and (cast(:u as uuid) is null or universe_id = :u) order by title
-                """).param("w", w).param("u", universeId).query(Series.class).list();
+        var rows = jdbc.sql(SERIES_SELECT + " where workspace_id = :w and deleted_at is null order by title").param("w", w).query(SeriesRow.class).list();
+        var all = decorateSeries(w, rows);
+        return universeId == null ? all : all.stream().filter((s) -> s.effectiveUniverseIds().contains(universeId)).toList();
     }
 
     @PostMapping("/series")
     @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
     public Series createSeries(@Valid @RequestBody SeriesReq r) {
         UUID w = WorkspaceContext.requireWrite().workspaceId();
-        if (r.universeId() != null) universe(r.universeId());
         UUID id = UUID.randomUUID();
-        jdbc.sql("insert into series(id, workspace_id, universe_id, title, description, genre, synopsis) values (:i,:w,:u,:t,:d,:g,:s)")
-                .param("i", id).param("w", w).param("u", r.universeId()).param("t", r.title()).param("d", r.description())
+        jdbc.sql("insert into series(id, workspace_id, title, description, genre, synopsis) values (:i,:w,:t,:d,:g,:s)")
+                .param("i", id).param("w", w).param("t", r.title()).param("d", r.description())
                 .param("g", r.genre()).param("s", r.synopsis()).update();
-        return new Series(id, r.universeId(), r.title(), r.description(), r.genre(), r.synopsis(), "BROUILLON");
+        saveUniverses("series_universes", "series_id", "series", id, w, r.universeIds() == null ? List.of() : r.universeIds().stream().distinct().toList(), universeMode(r.universeMode()));
+        return series(id);
     }
 
     @GetMapping("/series/{id}")
     public Series series(@PathVariable UUID id) {
         UUID w = WorkspaceContext.require().workspaceId();
-        return jdbc.sql("select id, universe_id, title, description, genre, synopsis, writing_status from series where id = :i and workspace_id = :w and deleted_at is null")
-                .param("i", id).param("w", w).query(Series.class).optional().orElseThrow(() -> ApiException.notFound("Série"));
+        var row = jdbc.sql(SERIES_SELECT + " where id = :i and workspace_id = :w and deleted_at is null")
+                .param("i", id).param("w", w).query(SeriesRow.class).optional().orElseThrow(() -> ApiException.notFound("Série"));
+        return decorateSeries(w, List.of(row)).get(0);
     }
 
     @PatchMapping("/series/{id}")
     @Transactional
     public Series patchSeries(@PathVariable UUID id, @RequestBody Map<String, Object> body) {
         UUID w = WorkspaceContext.requireWrite().workspaceId();
-        var values = Patches.parse(body, SERIES_COLS);
+        Map<String, Object> rest = new java.util.LinkedHashMap<>(body);
+        Object ids = rest.remove("universeIds");
+        Object mode = rest.remove("universeMode");
+        var values = Patches.parse(rest, SERIES_COLS);
         Patches.checkWritingStatus(values);
-        if (values.get("universeId") != null) universe((UUID) values.get("universeId"));
         if (!Patches.apply(jdbc, "series", true, id, w, values, SERIES_COLS)) throw ApiException.notFound("Série");
-        // Les livres d'une série appartiennent toujours à l'univers de leur série.
-        if (values.containsKey("universeId"))
-            jdbc.sql("update books set universe_id = :u where series_id = :s and workspace_id = :w")
-                    .param("u", values.get("universeId")).param("s", id).param("w", w).update();
+        if (body.containsKey("universeIds") || body.containsKey("universeMode")) {
+            Series current = series(id);
+            List<UUID> chosen = body.containsKey("universeIds") ? universeIds(ids) : current.universeIds();
+            saveUniverses("series_universes", "series_id", "series", id, w, chosen, body.containsKey("universeMode") ? universeMode(mode) : current.universeMode());
+        }
         return series(id);
     }
 
@@ -189,12 +241,13 @@ public class LibraryController {
     @GetMapping("/series/{id}/books")
     public List<Book> seriesBooks(@PathVariable UUID id) {
         series(id);
-        return books(id);
+        return books(id, null);
     }
 
     // ---- Livres
+
     private static final String BOOK_SELECT = """
-            select b.id, b.universe_id, b.series_id, b.title, b.subtitle, b.volume_number, b.synopsis, b.writing_status, b.reading_order,
+            select b.id, b.universe_mode, b.series_id, b.title, b.subtitle, b.volume_number, b.synopsis, b.writing_status, b.reading_order,
               (select count(*) from chapters c where c.book_id = b.id and c.deleted_at is null) as chapter_count,
               (select count(*) from parts p where p.book_id = b.id and p.deleted_at is null) as part_count,
               (select coalesce(sum(v.word_count),0) from chapters c join chapter_versions v on v.id = c.current_version_id
@@ -203,49 +256,52 @@ public class LibraryController {
             """;
 
     @GetMapping("/books")
-    public List<Book> books(@RequestParam(required = false) UUID seriesId) {
+    public List<Book> books(@RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID universeId) {
         UUID w = WorkspaceContext.require().workspaceId();
-        return jdbc.sql(BOOK_SELECT + " where b.workspace_id = :w and b.deleted_at is null and (cast(:s as uuid) is null or b.series_id = :s) order by b.reading_order, b.volume_number nulls last, b.title")
-                .param("w", w).param("s", seriesId).query(Book.class).list();
+        var rows = jdbc.sql(BOOK_SELECT + " where b.workspace_id = :w and b.deleted_at is null and (cast(:s as uuid) is null or b.series_id = :s) order by b.reading_order, b.volume_number nulls last, b.title")
+                .param("w", w).param("s", seriesId).query(BookRow.class).list();
+        var all = decorateBooks(w, rows);
+        return universeId == null ? all : all.stream().filter((b) -> b.effectiveUniverseIds().contains(universeId)).toList();
     }
 
     @PostMapping("/books")
     @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
     public Book createBook(@Valid @RequestBody BookReq r) {
         UUID w = WorkspaceContext.requireWrite().workspaceId();
-        UUID universeId = r.universeId();
-        if (r.seriesId() != null) {
-            Series s = series(r.seriesId());
-            if (universeId == null) universeId = s.universeId();
-        }
-        if (universeId != null) universe(universeId);
+        if (r.seriesId() != null) series(r.seriesId());
         UUID id = UUID.randomUUID();
-        jdbc.sql("insert into books(id, workspace_id, universe_id, series_id, title, subtitle, volume_number, synopsis, reading_order) values (:i,:w,:u,:s,:t,:st,:v,:sy,coalesce(:v,0))")
-                .param("i", id).param("w", w).param("u", universeId).param("s", r.seriesId()).param("t", r.title())
+        jdbc.sql("insert into books(id, workspace_id, series_id, title, subtitle, volume_number, synopsis, reading_order) values (:i,:w,:s,:t,:st,:v,:sy,coalesce(:v,0))")
+                .param("i", id).param("w", w).param("s", r.seriesId()).param("t", r.title())
                 .param("st", r.subtitle()).param("v", r.volumeNumber()).param("sy", r.synopsis()).update();
+        saveUniverses("book_universes", "book_id", "books", id, w, r.universeIds() == null ? List.of() : r.universeIds().stream().distinct().toList(), universeMode(r.universeMode()));
         return book(id);
     }
 
     @GetMapping("/books/{id}")
     public Book book(@PathVariable UUID id) {
         UUID w = WorkspaceContext.require().workspaceId();
-        return jdbc.sql(BOOK_SELECT + " where b.id = :i and b.workspace_id = :w and b.deleted_at is null")
-                .param("i", id).param("w", w).query(Book.class).optional().orElseThrow(() -> ApiException.notFound("Livre"));
+        var row = jdbc.sql(BOOK_SELECT + " where b.id = :i and b.workspace_id = :w and b.deleted_at is null")
+                .param("i", id).param("w", w).query(BookRow.class).optional().orElseThrow(() -> ApiException.notFound("Livre"));
+        return decorateBooks(w, List.of(row)).get(0);
     }
 
     @PatchMapping("/books/{id}")
     @Transactional
     public Book patchBook(@PathVariable UUID id, @RequestBody Map<String, Object> body) {
         UUID w = WorkspaceContext.requireWrite().workspaceId();
-        var values = Patches.parse(body, BOOK_COLS);
+        Map<String, Object> rest = new java.util.LinkedHashMap<>(body);
+        Object ids = rest.remove("universeIds");
+        Object mode = rest.remove("universeMode");
+        var values = Patches.parse(rest, BOOK_COLS);
         Patches.checkWritingStatus(values);
-        if (values.get("seriesId") != null) {
-            // Un livre rangé dans une série appartient à l'univers de cette série.
-            values.put("universeId", series((UUID) values.get("seriesId")).universeId());
-        } else if (values.get("universeId") != null) {
-            universe((UUID) values.get("universeId"));
-        }
+        if (values.get("seriesId") != null) series((UUID) values.get("seriesId"));
         if (!Patches.apply(jdbc, "books", true, id, w, values, BOOK_COLS)) throw ApiException.notFound("Livre");
+        if (body.containsKey("universeIds") || body.containsKey("universeMode")) {
+            Book current = book(id);
+            List<UUID> chosen = body.containsKey("universeIds") ? universeIds(ids) : current.universeIds();
+            saveUniverses("book_universes", "book_id", "books", id, w, chosen, body.containsKey("universeMode") ? universeMode(mode) : current.universeMode());
+        }
         return book(id);
     }
 

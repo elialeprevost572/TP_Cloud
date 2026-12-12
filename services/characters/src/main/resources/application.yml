@@ -43,5 +43,6 @@ logging:
     format:
       console: ${LOG_FORMAT:}
 lum:
+  catalog-url: ${CATALOG_URL:http://localhost:8081}
   security:
     public-paths: ""

@@ -42,8 +42,10 @@ public class WorldController {
     private final JdbcClient jdbc;
     private final Dates dates;
     private final CharacterService characters;
+    private final UniverseService universes;
 
-    public WorldController(JdbcClient jdbc, Dates dates, CharacterService characters) {
+    public WorldController(JdbcClient jdbc, Dates dates, CharacterService characters, UniverseService universes) {
+        this.universes = universes;
         this.jdbc = jdbc;
         this.dates = dates;
         this.characters = characters;
@@ -59,15 +61,18 @@ public class WorldController {
     // ---- Lieux
 
     @GetMapping("/places")
-    public List<Map<String, Object>> places(@RequestParam(required = false) String q) {
+    public List<Map<String, Object>> places(@RequestParam(required = false) String q, @RequestParam(required = false) UUID universeId) {
         UUID w = WorkspaceContext.require().workspaceId();
-        return jdbc.sql("""
+        var rows = jdbc.sql("""
                 select p.id, p.name, p.place_type as type, p.description, p.parent_id as "parentId", pp.name as "parentName", p.validation_status as "validationStatus",
                        (select count(*) from character_places c where c.place_id = p.id) as "characterCount"
                 from places p left join places pp on pp.id = p.parent_id
                 where p.workspace_id = :w and (cast(:q as text) is null or p.normalized_name like '%' || :q || '%')
                 order by p.name
                 """).param("w", w).param("q", q == null || q.isBlank() ? null : Text.normalize(q)).query().listOfRows();
+        if (universeId == null) return rows;
+        var in = universes.inUniverse(w, "PLACE", universeId);
+        return rows.stream().filter(r -> in.contains(r.get("id"))).toList();
     }
 
     @PostMapping("/places")
@@ -155,7 +160,7 @@ public class WorldController {
 
     @GetMapping("/plotlines")
     @Transactional(readOnly = true)
-    public List<Map<String, Object>> plotlines(@RequestParam(required = false) UUID characterId) {
+    public List<Map<String, Object>> plotlines(@RequestParam(required = false) UUID characterId, @RequestParam(required = false) UUID universeId) {
         UUID w = WorkspaceContext.require().workspaceId();
         var rows = jdbc.sql("""
                 select p.id, p.title, p.plot_type, p.status, p.description, p.validation_status,
@@ -165,8 +170,10 @@ public class WorldController {
                   and (cast(:c as uuid) is null or exists (select 1 from plotline_characters x where x.plotline_id = p.id and x.character_id = :c))
                 order by case p.plot_type when 'PRINCIPALE' then 0 when 'SECONDAIRE' then 1 else 2 end, s.sort_key nulls last, p.title
                 """).param("w", w).param("c", characterId).query().listOfRows();
+        Set<UUID> inUniverse = universeId == null ? null : universes.inUniverse(w, "PLOTLINE", universeId);
         List<Map<String, Object>> out = new ArrayList<>();
         for (var r : rows) {
+            if (inUniverse != null && !inUniverse.contains(r.get("id"))) continue;
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("id", r.get("id"));
             v.put("title", r.get("title"));

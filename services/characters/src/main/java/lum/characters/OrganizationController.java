@@ -50,9 +50,11 @@ public class OrganizationController {
     private final Dates dates;
 
     private final ScopeService scopes;
+    private final UniverseService universes;
 
-    public OrganizationController(JdbcClient jdbc, Dates dates, ScopeService scopes) {
+    public OrganizationController(JdbcClient jdbc, Dates dates, ScopeService scopes, UniverseService universes) {
         this.scopes = scopes;
+        this.universes = universes;
         this.jdbc = jdbc;
         this.dates = dates;
     }
@@ -84,7 +86,7 @@ public class OrganizationController {
 
     @GetMapping
     public List<Map<String, Object>> list(@RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId,
-                                          @RequestParam(required = false) List<UUID> chapterIds) {
+                                          @RequestParam(required = false) List<UUID> chapterIds, @RequestParam(required = false) UUID universeId) {
         UUID w = WorkspaceContext.require().workspaceId();
         var in = scopes.characterIds(w, new ScopeService.Scope(seriesId, bookId, chapterIds, null, null));
         var rows = jdbc.sql(SELECT + " where o.workspace_id = :w order by o.name").param("w", w).query().listOfRows();
@@ -93,6 +95,10 @@ public class OrganizationController {
             Set<Object> orgs = new java.util.HashSet<>(in.isEmpty() ? List.of() : jdbc.sql("select distinct organization_id from organization_memberships where workspace_id = :w and character_id in (:ids)")
                     .param("w", w).param("ids", in).query(UUID.class).list());
             rows = rows.stream().filter(r -> orgs.contains(r.get("id"))).toList();
+        }
+        if (universeId != null) {
+            Set<UUID> inUniverse = universes.inUniverse(w, "ORGANIZATION", universeId);
+            rows = rows.stream().filter(r -> inUniverse.contains(r.get("id"))).toList();
         }
         return rows.stream().map(OrganizationController::view).toList();
     }

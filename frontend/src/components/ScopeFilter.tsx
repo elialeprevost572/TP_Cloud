@@ -8,9 +8,12 @@ type S = ReturnType<typeof useScope>
 export default function ScopeFilter({ s, show = {} }: { s: S; show?: { organization?: boolean; date?: boolean; reader?: boolean; importance?: boolean } }) {
   const { scope, change } = s
   const { organization = true, date = true, reader = false, importance = true } = show
-  const active = scope.seriesId || scope.bookId || scope.partId || scope.chapterId || scope.organizationId || scope.year || scope.minImportance || scope.maxImportance
+  const active = scope.universeId || scope.seriesId || scope.bookId || scope.partId || scope.chapterId || scope.organizationId || scope.year || scope.minImportance || scope.maxImportance
   return (
     <div className="card grid gap-3 md:grid-cols-4">
+      <div><label className="label">Univers</label>
+        <select className="input" value={scope.universeId} onChange={(e) => change({ universeId: e.target.value })}>
+          <option value="">Tous</option>{s.universes.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
       <div><label className="label">Série</label>
         <select className="input" value={scope.seriesId} onChange={(e) => change({ seriesId: e.target.value })}>
           <option value="">Toutes</option>{s.series.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</select></div>
