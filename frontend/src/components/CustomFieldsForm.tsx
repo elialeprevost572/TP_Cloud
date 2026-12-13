@@ -4,7 +4,7 @@ import { put } from '../api'
 import { useApi } from '../hooks'
 import SuggestInput from './SuggestInput'
 
-export type CustomField = { id: string; universeId?: string | null; entity: string; key: string; label: string; fieldType: 'TEXT' | 'LONG_TEXT' | 'NUMBER' | 'CHOICE' | 'BOOLEAN'; options: string[] }
+export type CustomField = { id: string; universeId?: string | null; seriesId?: string | null; bookId?: string | null; entity: string; key: string; label: string; fieldType: 'TEXT' | 'LONG_TEXT' | 'NUMBER' | 'CHOICE' | 'BOOLEAN'; options: string[] }
 const NEW_VALUE = '__new__'
 
 /**
@@ -12,9 +12,8 @@ const NEW_VALUE = '__new__'
  * s'ajoutent quand on choisit cet univers. Les valeurs d'un champ à choix s'enrichissent à la saisie et sont reproposées ensuite.
  */
 export default function CustomFieldsForm({ entity, entityId, onSaved }: { entity: string; entityId: string; onSaved?: () => void }) {
-  const [universeId, setUniverseId] = useState(() => localStorage.getItem('lum.cf.universe') ?? '')
-  const universes = useApi<{ id: string; name: string }[]>('/api/catalog/universes')
-  const defs = useApi<CustomField[]>(`/api/characters/custom-fields?entity=${entity}${universeId ? `&universeId=${universeId}` : ''}`, [entity, universeId])
+  // Les champs qui s'appliquent viennent du contexte de l'élément (ses univers, séries et tomes), pas d'un choix à la main
+  const defs = useApi<CustomField[]>(`/api/characters/custom-fields?entity=${entity}&entityId=${entityId}`, [entity, entityId])
   const saved = useApi<Record<string, string>>(`/api/characters/custom-fields/values?entity=${entity}&entityId=${entityId}`, [entity, entityId])
   const [values, setValues] = useState<Record<string, string>>({})
   const [extraOptions, setExtraOptions] = useState<Record<string, string[]>>({})
@@ -44,22 +43,15 @@ export default function CustomFieldsForm({ entity, entityId, onSaved }: { entity
     <section className="card space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">Champs personnalisés</h3>
-        <div className="flex items-center gap-2 text-xs">
-          <label className="text-stone-500" htmlFor={`cf-universe-${entity}`}>Univers</label>
-          <select id={`cf-universe-${entity}`} className="input w-48" value={universeId} onChange={(e) => { setUniverseId(e.target.value); localStorage.setItem('lum.cf.universe', e.target.value) }}>
-            <option value="">Champs communs seulement</option>
-            {(universes.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-          </select>
-        </div>
       </div>
-      {fields.length === 0 && <p className="text-sm text-stone-500">Aucun champ défini. <Link className="text-indigo-600 underline" to="/custom-fields">Créer des champs personnalisés</Link></p>}
+      {fields.length === 0 && <p className="text-sm text-stone-500">Aucun champ défini. <Link className="text-indigo-600 underline" to="/custom-fields">Ajouter des champs</Link></p>}
       <div className="grid gap-3 md:grid-cols-2">
         {fields.map((f) => {
           const v = values[f.id] ?? ''
           const options = [...new Set([...f.options, ...(extraOptions[f.id] ?? []), ...(v && f.fieldType === 'CHOICE' ? [v] : [])])]
           return (
             <div key={f.id} className={f.fieldType === 'LONG_TEXT' ? 'md:col-span-2' : ''}>
-              <label className="label">{f.label}{f.universeId ? ' · univers' : ''}</label>
+              <label className="label">{f.label}{f.bookId ? ' · tome' : f.seriesId ? ' · série' : f.universeId ? ' · univers' : ''}</label>
               {f.fieldType === 'LONG_TEXT' ? <textarea className="input h-20" value={v} onChange={(e) => set(f.id, e.target.value)} />
                 : f.fieldType === 'NUMBER' ? <input className="input" type="number" step="any" value={v} onChange={(e) => set(f.id, e.target.value)} />
                 : f.fieldType === 'BOOLEAN' ? (

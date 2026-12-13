@@ -10,6 +10,7 @@ import CustomFieldsForm from './CustomFieldsForm'
 import UniversesPanel from './UniversesPanel'
 import DateInput, { emptyDate, valueToDate, type DateValue } from './DateInput'
 import EditForm from './EditForm'
+import { setting, useFormConfig } from '../useFormConfig'
 import NamesEditor, { type NameRow } from './NamesEditor'
 
 const LINK_LABEL: Record<string, string> = { MEMBER: 'Personnage du livre', MENTIONED: 'Simplement mentionné' }
@@ -22,6 +23,7 @@ export default function IdentityTab({ d, narrativeStatus, onChange }: { d: Chara
   const parents = useApi<Membership[]>(`/api/characters/${d.id}/memberships?kind=PARENT`)
   const [error, setError] = useState<string | null>(null)
   const [editingInfo, setEditingInfo] = useState(false)
+  const { cfg } = useFormConfig('CHARACTER', { entityId: d.id })
 
   const run = async (fn: () => Promise<unknown>) => {
     setError(null)
@@ -46,7 +48,7 @@ export default function IdentityTab({ d, narrativeStatus, onChange }: { d: Chara
         <div className="flex items-baseline justify-between"><h3 className="font-semibold">Informations</h3>
           <button className="text-xs text-indigo-600 underline" onClick={() => setEditingInfo(!editingInfo)}>Modifier</button></div>
         {editingInfo ? (
-          <EditForm initial={{ gender: d.gender, species: d.species, origin: d.origin, birthYear: d.birthYear, importance: String(d.importance), description: d.description, familyNote: d.familyNote }} onCancel={() => setEditingInfo(false)}
+          <EditForm form={{ entity: 'CHARACTER', ctx: { entityId: d.id }, extras: false }} initial={{ gender: d.gender, species: d.species, origin: d.origin, birthYear: d.birthYear, importance: String(d.importance), description: d.description, familyNote: d.familyNote }} onCancel={() => setEditingInfo(false)}
             onSave={async (c) => {
               const body: Record<string, unknown> = { ...c }
               if ('importance' in c) body.importance = Number(c.importance)
@@ -62,9 +64,10 @@ export default function IdentityTab({ d, narrativeStatus, onChange }: { d: Chara
             ]} />
         ) : (
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-            {([['Genre', d.gender], ['Espèce', d.species], ['Origine', d.origin], ['Naissance', d.birthYear],
-              ['Importance', `${d.importance} — ${IMPORTANCE_LABELS[d.importance] ?? ''}`], ['Famille', d.familyNote]] as const).map(([k, v]) => (
-              <div key={k} className="contents"><dt className="text-stone-500">{k}</dt><dd>{v ?? <span className="text-stone-400">—</span>}</dd></div>
+            {([['gender', 'Genre', d.gender], ['species', 'Espèce', d.species], ['origin', 'Origine', d.origin], ['birthYear', 'Naissance', d.birthYear],
+              ['importance', 'Importance', `${d.importance} — ${IMPORTANCE_LABELS[d.importance] ?? ''}`], ['familyNote', 'Famille', d.familyNote]] as const).map(([key, k, v]) => ({ key, ...setting(cfg, key, k), v }))
+              .filter((x) => !x.hidden || x.key === 'importance').map((x) => (
+              <div key={x.key} className="contents"><dt className="text-stone-500">{x.label}</dt><dd>{x.v ?? <span className="text-stone-400">—</span>}</dd></div>
             ))}
           </dl>
         )}
@@ -73,7 +76,7 @@ export default function IdentityTab({ d, narrativeStatus, onChange }: { d: Chara
       <div className="md:col-span-2"><UniversesPanel entity="CHARACTER" entityId={d.id} /></div>
       <div className="md:col-span-2"><CustomFieldsForm entity="CHARACTER" entityId={d.id} /></div>
       <LifeSection d={d} status={narrativeStatus} events={lifeEvents.data ?? []} run={run} />
-      <ParentSection d={d} parents={parents.data ?? []} run={run} />
+      {!setting(cfg, 'divineParent', '').hidden && <ParentSection d={d} parents={parents.data ?? []} run={run} />}
 
       <section className="card space-y-2">
         <h3 className="font-semibold">Livres</h3>

@@ -38,35 +38,29 @@ public class CustomFieldController {
             "SPECIALTY", "specialties", "ORGANIZATION", "organizations", "PLACE", "places", "PLOTLINE", "plotlines");
     static final Set<String> TYPES = Set.of("TEXT", "LONG_TEXT", "NUMBER", "CHOICE", "BOOLEAN");
 
-    record FieldIn(String entity, UUID universeId, String label, String fieldType, List<String> options) {}
+    record FieldIn(String entity, UUID universeId, UUID seriesId, UUID bookId, String label, String fieldType, List<String> options) {}
     record OptionIn(String value) {}
     record ValuesIn(String entity, UUID entityId, Map<String, Object> values) {}
 
     private final JdbcClient jdbc;
 
-    public CustomFieldController(JdbcClient jdbc) {
+    private final FormContext contexts;
+
+    public CustomFieldController(JdbcClient jdbc, FormContext contexts) {
         this.jdbc = jdbc;
+        this.contexts = contexts;
     }
 
+    /** Éléments qui portent des valeurs de champs supplémentaires : ceux qui ont leur propre table (le reste ne reçoit que des réglages de champs existants). */
     private static String entity(String e) {
         if (e == null || !TABLES.containsKey(e)) throw ApiException.badRequest("Type d'élément inconnu : " + e + " (" + String.join(", ", new java.util.TreeSet<>(TABLES.keySet())) + ")");
         return e;
     }
 
-    private static String slug(String label) {
-        String s = Text.normalize(label).replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
-        if (s.isEmpty()) throw ApiException.badRequest("Le nom du champ doit contenir des lettres ou des chiffres");
-        return s.length() > 60 ? s.substring(0, 60) : s;
-    }
+    private static final java.util.UUID NONE = new java.util.UUID(0, 0);
+    private static List<java.util.UUID> ids(java.util.Set<java.util.UUID> s) { return s.isEmpty() ? List.of(NONE) : List.copyOf(s); }
 
-    private List<Map<String, Object>> fields(UUID w, String entity, UUID universeId, boolean all, UUID fieldId) {
-        var rows = jdbc.sql("""
-                select id, universe_id as "universeId", entity, key, label, field_type as "fieldType", position
-                from custom_fields
-                where workspace_id = :w and (cast(:e as text) is null or entity = :e) and (cast(:f as uuid) is null or id = :f)
-                  and (:all or universe_id is null or universe_id = :u)
-                order by position, label
-                """).param("w", w).param("e", entity).param("f", fieldId).param("all", all).param("u", universeId).query().listOfRows();
+    private List<Map<String, Object>> withOptions(List<Map<String, Object>> rows) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (var r : rows) {
             Map<String, Object> v = new LinkedHashMap<>(r);
@@ -76,12 +70,44 @@ public class CustomFieldController {
         return out;
     }
 
-    /** all=true : tous les champs (écran de gestion) ; sinon les champs communs et ceux de l'univers demandé. */
+    private static final String COLUMNS = "id, universe_id as \"universeId\", series_id as \"seriesId\", book_id as \"bookId\", entity, key, label, field_type as \"fieldType\", position";
+
+    /** Champs supplémentaires qui s'appliquent dans ce contexte : communs, ou propres à un de ses univers, séries ou tomes. */
+    List<Map<String, Object>> applicable(UUID w, String entity, FormContext.Ctx c) {
+        return withOptions(jdbc.sql("select " + COLUMNS + """
+                 from custom_fields where workspace_id = :w and entity = :e
+                  and (universe_id is null or universe_id in (:u)) and (series_id is null or series_id in (:s)) and (book_id is null or book_id in (:b))
+                order by position, label
+                """).param("w", w).param("e", entity).param("u", ids(c.universes())).param("s", ids(c.series())).param("b", ids(c.books())).query().listOfRows());
+    }
+
+    /** Champs supplémentaires créés exactement à ce périmètre. */
+    List<Map<String, Object>> at(UUID w, String entity, String scopeKind, UUID scopeId) {
+        String col = switch (scopeKind) { case "UNIVERSE" -> "universe_id"; case "SERIES" -> "series_id"; case "BOOK" -> "book_id"; default -> null; };
+        String where = col == null ? "universe_id is null and series_id is null and book_id is null" : col + " = :i";
+        var q = jdbc.sql("select " + COLUMNS + " from custom_fields where workspace_id = :w and entity = :e and " + where + " order by position, label").param("w", w).param("e", entity);
+        if (col != null) q.param("i", scopeId);
+        return withOptions(q.query().listOfRows());
+    }
+
+    private static String slug(String label) {
+        String s = Text.normalize(label).replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
+        if (s.isEmpty()) throw ApiException.badRequest("Le nom du champ doit contenir des lettres ou des chiffres");
+        return s.length() > 60 ? s.substring(0, 60) : s;
+    }
+
+    /** all=true : tous les champs (écran de gestion) ; sinon ceux qui s'appliquent au contexte donné (élément édité, univers, série ou tome). */
     @GetMapping
-    public List<Map<String, Object>> list(@RequestParam(required = false) String entity, @RequestParam(required = false) UUID universeId,
+    public List<Map<String, Object>> list(@RequestParam(required = false) String entity, @RequestParam(required = false) UUID entityId, @RequestParam(required = false) UUID universeId,
+                                          @RequestParam(required = false) UUID seriesId, @RequestParam(required = false) UUID bookId,
                                           @RequestParam(defaultValue = "false") boolean all) {
         UUID w = WorkspaceContext.require().workspaceId();
-        return fields(w, entity == null ? null : entity(entity), universeId, all, null);
+        if (all) {
+            return withOptions(jdbc.sql("select " + COLUMNS + " from custom_fields where workspace_id = :w and (cast(:e as text) is null or entity = :e) order by position, label")
+                    .param("w", w).param("e", entity == null ? null : entity(entity)).query().listOfRows());
+        }
+        String e = entity(entity);
+        return applicable(w, e, contexts.of(w, e, entityId, universeId, seriesId, bookId));
     }
 
     @PostMapping
@@ -96,9 +122,9 @@ public class CustomFieldController {
         UUID id = UUID.randomUUID();
         try {
             jdbc.sql("""
-                    insert into custom_fields(id, workspace_id, universe_id, entity, key, label, field_type, position)
-                    select :i,:w,:u,:e,:k,:l,:t, coalesce(max(position),0)+1 from custom_fields where workspace_id = :w and entity = :e
-                    """).param("i", id).param("w", w).param("u", b.universeId()).param("e", ent).param("k", slug(b.label())).param("l", b.label().strip()).param("t", type).update();
+                    insert into custom_fields(id, workspace_id, universe_id, series_id, book_id, entity, key, label, field_type, position)
+                    select :i,:w,:u,:sr,:bk,:e,:k,:l,:t, coalesce(max(position),0)+1 from custom_fields where workspace_id = :w and entity = :e
+                    """).param("i", id).param("w", w).param("u", b.universeId()).param("sr", b.seriesId()).param("bk", b.bookId()).param("e", ent).param("k", slug(b.label())).param("l", b.label().strip()).param("t", type).update();
         } catch (DuplicateKeyException e) {
             throw new ApiException(HttpStatus.CONFLICT, "Un champ de ce nom existe déjà pour ces éléments");
         }

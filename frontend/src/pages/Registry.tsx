@@ -3,38 +3,18 @@ import { Link } from 'react-router-dom'
 import { del, patch, post, put } from '../api'
 import CustomFieldsForm from '../components/CustomFieldsForm'
 import UniversesPanel from '../components/UniversesPanel'
-import EditForm, { type Field } from '../components/EditForm'
+import EditForm from '../components/EditForm'
 import { useApi } from '../hooks'
+import { setting, useFormConfig } from '../useFormConfig'
+import { REGISTRY_ENTITY, REGISTRY_FIELDS } from '../formCatalog'
 import { TECHNIQUE_CATEGORY_LABEL, type RegistryItem, type RegistryType } from '../types'
 
 const TABS: { type: RegistryType; label: string; singular: string; newLabel: string }[] = [
   { type: 'weapons', label: 'Armes et objets', singular: 'arme ou objet', newLabel: 'Nouvelle arme ou nouvel objet' }, { type: 'powers', label: 'Pouvoirs', singular: 'pouvoir', newLabel: 'Nouveau pouvoir' },
   { type: 'techniques', label: 'Techniques', singular: 'technique', newLabel: 'Nouvelle technique' }, { type: 'specialties', label: 'Spécialités', singular: 'spécialité', newLabel: 'Nouvelle spécialité' },
 ]
-const bool = [{ value: 'false', label: 'Non' }, { value: 'true', label: 'Oui' }]
-const FIELDS: Record<RegistryType, Field[]> = {
-  weapons: [
-    { key: 'name', label: 'Nom', required: true }, { key: 'weaponType', label: 'Type', suggest: 'weapons.weaponType' }, { key: 'material', label: 'Matériau', suggest: 'weapons.material' }, { key: 'origin', label: 'Origine', suggest: 'weapons.origin' },
-    { key: 'creator', label: 'Créateur', suggest: 'weapons.creator' }, { key: 'appearance', label: 'Apparence', type: 'textarea' }, { key: 'description', label: 'Description', type: 'textarea' },
-    { key: 'properties', label: 'Propriétés', type: 'textarea' }, { key: 'specialAbilities', label: 'Capacités spéciales', type: 'textarea' }, { key: 'limitations', label: 'Limitations', type: 'textarea' },
-  ],
-  powers: [
-    { key: 'name', label: 'Nom', required: true }, { key: 'domain', label: 'Domaine', suggest: 'powers.domain' }, { key: 'origin', label: 'Origine', suggest: 'powers.origin' },
-    { key: 'nature', label: 'Nature', type: 'select', options: [{ value: 'PASSIF', label: 'Passif' }, { value: 'ACTIF', label: 'Actif' }] },
-    { key: 'description', label: 'Description', type: 'textarea' }, { key: 'conditions', label: 'Conditions d’utilisation', type: 'textarea' },
-    { key: 'limitations', label: 'Limitations', type: 'textarea' }, { key: 'effects', label: 'Effets', type: 'textarea' },
-  ],
-  techniques: [
-    { key: 'name', label: 'Nom', required: true },
-    { key: 'category', label: 'Catégorie', type: 'select', options: Object.entries(TECHNIQUE_CATEGORY_LABEL).map(([value, label]) => ({ value, label })) },
-    { key: 'dangerLevel', label: 'Dangerosité (0 à 5)', type: 'number' }, { key: 'isUltimate', label: 'Technique ultime', type: 'select', required: true, options: bool },
-    { key: 'description', label: 'Description', type: 'textarea' }, { key: 'effects', label: 'Effets', type: 'textarea' }, { key: 'conditions', label: 'Conditions', type: 'textarea' },
-    { key: 'limitations', label: 'Limitations', type: 'textarea' }, { key: 'drawbacks', label: 'Contrecoups', type: 'textarea' },
-  ],
-  specialties: [{ key: 'name', label: 'Nom', required: true }, { key: 'description', label: 'Description', type: 'textarea' }],
-}
-
-const ENTITY: Record<RegistryType, string> = { weapons: 'WEAPON', powers: 'POWER', techniques: 'TECHNIQUE', specialties: 'SPECIALTY' }
+const FIELDS = REGISTRY_FIELDS
+const ENTITY = REGISTRY_ENTITY
 type Detail = RegistryItem & {
   holders: { linkId: string; characterId: string; characterName: string }[]
   requiredWeapons?: { id: string; name: string }[]; requiredPowers?: { id: string; name: string }[]
@@ -81,8 +61,8 @@ export default function Registry() {
         <select className="input" value={universeId} onChange={(e) => setUniverseId(e.target.value)}><option value="">Tous</option>{(universes.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></div>
       {(error || list.error) && <p className="text-sm text-red-600">{error ?? list.error}</p>}
       {editing === 'new' && (
-        <EditForm key={`new-${type}`} fields={FIELDS[type]} initial={type === 'techniques' ? { isUltimate: 'false' } : {}} submitLabel="Créer" onCancel={() => setEditing(null)}
-          onSave={async (c) => { await post(base, body(c)); setEditing(null); void list.reload() }} />
+        <EditForm key={`new-${type}-${universeId}`} form={{ entity: ENTITY[type], ctx: { universeId: universeId || undefined } }} fields={FIELDS[type]} initial={type === 'techniques' ? { isUltimate: 'false' } : {}} submitLabel="Créer" onCancel={() => setEditing(null)}
+          onSave={async (c) => { const r = await post<{ id: string }>(base, body(c)); setEditing(null); void list.reload(); return r?.id }} />
       )}
       <ul className="space-y-2">
         {(list.data ?? []).map((it) => (
@@ -97,7 +77,7 @@ export default function Registry() {
               </span>
             </div>
             {editing === it.id && (
-              <EditForm fields={FIELDS[type]} initial={initialOf(it)} onCancel={() => setEditing(null)}
+              <EditForm form={{ entity: ENTITY[type], ctx: { entityId: it.id, universeId: universeId || undefined } }} fields={FIELDS[type]} initial={initialOf(it)} onCancel={() => setEditing(null)}
                 onSave={async (c) => { await patch(`${base}/${it.id}`, body(c)); setEditing(null); void list.reload() }} />
             )}
             {open === it.id && <DetailPanel type={type} id={it.id} onChanged={() => void list.reload()} />}
@@ -113,6 +93,7 @@ function DetailPanel({ type, id, onChanged }: { type: RegistryType; id: string; 
   const detail = useApi<Detail>(`/api/characters/registry/${type}/${id}`, [type, id])
   const weapons = useApi<RegistryItem[]>(type === 'techniques' ? '/api/characters/registry/weapons' : null)
   const powers = useApi<RegistryItem[]>(type === 'techniques' ? '/api/characters/registry/powers' : null)
+  const { cfg } = useFormConfig(ENTITY[type], { entityId: id })
   const [error, setError] = useState<string | null>(null)
   if (!detail.data) return <p className="text-sm">Chargement…</p>
   const d = detail.data
@@ -122,10 +103,10 @@ function DetailPanel({ type, id, onChanged }: { type: RegistryType; id: string; 
     const ids = on ? [...current.map((x) => x.id), itemId] : current.filter((x) => x.id !== itemId).map((x) => x.id)
     try { await put(`/api/characters/registry/techniques/${id}/requirements`, { [kind]: ids }); void detail.reload(); onChanged() } catch (e) { setError((e as Error).message) }
   }
-  const details = Object.entries(d).filter(([k, v]) => !['id', 'name', 'usage', 'holders', 'requiredWeapons', 'requiredPowers'].includes(k) && v != null && v !== '')
+  const details = Object.entries(d).filter(([k, v]) => !['id', 'name', 'usage', 'holders', 'requiredWeapons', 'requiredPowers'].includes(k) && v != null && v !== '' && !setting(cfg, k, k).hidden)
   return (
     <div className="space-y-3 border-t border-stone-200 pt-2 text-sm dark:border-stone-800">
-      {details.length > 0 && <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">{details.map(([k, v]) => <div key={k} className="contents"><dt className="text-stone-500">{FIELDS[type].find((f) => f.key === k)?.label ?? k}</dt><dd className="whitespace-pre-line">{String(v)}</dd></div>)}</dl>}
+      {details.length > 0 && <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">{details.map(([k, v]) => <div key={k} className="contents"><dt className="text-stone-500">{setting(cfg, k, FIELDS[type].find((f) => f.key === k)?.label ?? k).label}</dt><dd className="whitespace-pre-line">{String(v)}</dd></div>)}</dl>}
       <div><b>Personnages concernés :</b>{' '}
         {d.holders.length ? d.holders.map((h, i) => <span key={h.linkId}>{i > 0 ? ', ' : ''}<Link className="text-indigo-600 underline" to={`/characters/${h.characterId}`}>{h.characterName}</Link></span>) : <span className="text-stone-500">aucun</span>}</div>
       {type === 'techniques' && (

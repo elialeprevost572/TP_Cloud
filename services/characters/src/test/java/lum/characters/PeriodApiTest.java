@@ -86,4 +86,29 @@ class PeriodApiTest extends ApiTestSupport {
         assertEquals(List.of("FOR", "VIT", "TEC", "POU", "END"), tome.get("indicators"));
         assertEquals(autre.toString().length(), 36);
     }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void rangAuDebutEtFiltreParEvenement() {
+        var a = newAccount();
+        UUID c = post(a, "", Map.of("displayName", "Connor")).id();
+        UUID autre = post(a, "", Map.of("displayName", "Luke")).id();
+        assertEquals(201, post(a, "/" + c + "/ranks", Map.of("code", "C", "date", Map.of("year", 2007))).status());
+        assertEquals(201, post(a, "/" + c + "/ranks", Map.of("code", "A", "date", Map.of("year", 2008))).status());
+        snapshot(a, c, 2007, null, "Bataille");
+        snapshot(a, autre, 2007, null, null);
+        // Sans période : le tout premier rang est le rang de départ
+        var all = ((List<Map<String, Object>>) get(a, "/period-summary").map().get("characters")).stream().filter(r -> r.get("id").equals(c.toString())).findFirst().orElseThrow();
+        assertEquals("C", all.get("rankStart"));
+        assertEquals("A", all.get("rankEnd"));
+        // Période sans rang antérieur : le premier rang obtenu dans la période
+        var in2008 = ((List<Map<String, Object>>) get(a, "/period-summary?key_from=20080000&key_to=20080000").map().get("characters")).stream().filter(r -> r.get("id").equals(c.toString())).findFirst().orElseThrow();
+        assertEquals("C", in2008.get("rankStart"), "rang atteint avant la période");
+        var in2007 = ((List<Map<String, Object>>) get(a, "/period-summary?key_from=20070000&key_to=20070000").map().get("characters")).stream().filter(r -> r.get("id").equals(c.toString())).findFirst().orElseThrow();
+        assertEquals("C", in2007.get("rankStart"), "premier rang de la période");
+        // Filtre par événement : seuls les personnages liés à l'événement
+        UUID event = UUID.fromString((String) get(a, "/events").list().get(0).get("id"));
+        var byEvent = (List<Map<String, Object>>) get(a, "/period-summary?eventId=" + event).map().get("characters");
+        assertEquals(List.of(c.toString()), byEvent.stream().map(r -> (String) r.get("id")).toList());
+    }
 }

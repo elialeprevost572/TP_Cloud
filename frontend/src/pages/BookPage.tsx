@@ -12,8 +12,9 @@ import { momentOfNarrative, resolveNarrative } from '../moments'
 import AnalysisBadge from '../components/AnalysisBadge'
 import EditForm from '../components/EditForm'
 import FilesImport from '../components/FilesImport'
+import FormDesigner from '../components/FormDesigner'
 
-type Tab = 'chapters' | 'characters' | 'editor' | 'files'
+type Tab = 'chapters' | 'characters' | 'editor' | 'files' | 'forms'
 
 export default function BookPage() {
   const { bookId } = useParams()
@@ -103,7 +104,7 @@ export default function BookPage() {
         {notice && <p className="rounded-md border border-red-300 bg-red-50 p-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">{notice}</p>}
       </header>
       <div className="tabs">
-        {([['chapters', 'Parties et chapitres'], ['characters', 'Personnages'], ['editor', 'Écrire ou importer un chapitre'], ['files', 'Importer des fichiers']] as const).map(([k, l]) => (
+        {([['chapters', 'Parties et chapitres'], ['characters', 'Personnages'], ['editor', 'Écrire ou importer un chapitre'], ['files', 'Importer des fichiers'], ['forms', 'Formulaires (mode édition)']] as const).map(([k, l]) => (
           <button key={k} onClick={() => { if (k === 'editor') setEditorTarget(''); setTab(k) }} className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === k ? 'border-indigo-600 font-semibold' : 'border-transparent text-stone-500'}`}>{l}</button>
         ))}
         <button className="btn-ghost ml-auto" title="Livre assemblé dans l'ordre des parties et des chapitres" onClick={async () => {
@@ -114,6 +115,13 @@ export default function BookPage() {
           a.click()
         }}>Exporter le livre (Markdown)</button>
       </div>
+
+      {tab === 'forms' && (
+        <div className="card space-y-2">
+          <p className="text-sm text-stone-500">Mode édition : réglez les formulaires de ce tome (champs masqués ou renommés, listes de propositions, champs ajoutés). Ces réglages s’ajoutent à ceux de sa série et de ses univers, et l’emportent sur eux.</p>
+          <FormDesigner scopeKind="BOOK" scopeId={b.id} scopeLabel={b.title} />
+        </div>
+      )}
 
       {tab === 'chapters' && (
         <div className="space-y-4">
