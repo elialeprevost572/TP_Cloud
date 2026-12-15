@@ -117,7 +117,6 @@ Toutes les données sont saisies à la main dans l'interface. Elles sont conserv
   - [x] relations : création depuis la fiche, consultation et édition dans le graphe filtrable ;
   - [x] formulaires personnalisables par tout / univers / série / tome (le plus précis l'emporte) : champs par défaut masqués, renommés ou dotés d'une liste de propositions fixes, champs supplémentaires saisissables dans les formulaires. Branchés pour armes, pouvoirs, techniques, spécialités, organisations et informations du personnage (dont le parent divin). Écran : « Champs personnalisés » et onglet « Formulaires » d'un tome ;
   - [x] étude par tome : filtres organisation, année et événement ; rang au début (dernier rang antérieur, à défaut premier de la période).
-- Abandonné : l'importeur de Bingo Book (PDF). Les données sont saisies à la main.
 - Pas encore faits :
   - [ ] import PDF et EPUB (les fichiers sont refusés avec un message clair) ;
   - [ ] vérification d'e-mail et réinitialisation par e-mail (il n'y a pas de service de messagerie : un propriétaire ou administrateur génère un mot de passe provisoire, et une « invitation » ajoute un compte existant par son e-mail) ;
